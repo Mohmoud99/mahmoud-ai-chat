@@ -479,6 +479,7 @@ async function loadEgyDict(){
       kw: (Array.isArray(x.kw) ? x.kw : []).map(egyNorm).filter(Boolean),
       phrases: x.phrases.filter(y => y && y.p).map(y => ({ p: String(y.p), near: (y.near === 1 || y.near === 2 || y.near === 3) ? y.near : 0 }))
     }));
+    mergeExtraIntentPhrases();
     EGY_DICT.ready = EGY_DICT.groups.length > 0;
   } catch (e) {}
 }
@@ -529,6 +530,60 @@ const NEAR_TXT = [
   "درجة القرب: عشرة عمر. كلام فيه دفء وثقة، زي «يا أخويا» و«إنت مش غريب».",
   "درجة القرب: مقرب جدًا. كلام فيه محبة صريحة ودلع زي ما الأصحاب المقرّبين بيتكلموا."
 ];
+const EGY_EXTRA = {
+  "بيشكرك": ["العفو يا صاحبي", "ولا يهمك يا غالي", "ده واجب يا كبير", "تسلم إيدك يا معلم", "الله يخليك يا صاحبي"],
+  "بيسلّم": ["أهلاً أهلاً يا غالي", "إيه الأخبار يا صاحبي؟", "منور يا كبير", "وحشتني يا معلم", "إزيك يا صاحبي، عامل إيه؟"],
+  "بيودّع": ["في رعاية الله يا صاحبي", "سلام يا معلم", "خلي بالك من نفسك يا غالي", "أشوفك على خير يا كبير"],
+  "بيعتفع عن غلط": ["معلش يا صاحبي، حصل خير", "ولا يهمك خالص", "كله تمام يا كبير", "متزعلش نفسك"],
+  "زهقان أو متضايق": ["حاسس بيك يا صاحبي", "ربنا يعينك", "خد نفسك يا كبير", "الدنيا كده يا معلم"],
+  "بيطلب شرح تاني": ["تمام، هشرحها تاني", "خدها خطوة خطوة", "هبسطها أكتر", "من غير لف ودوران"],
+  "بيهزر": ["إنت نكتة بحد ذاتها يا صاحبي", "ضحكتني يا معلم", "جامدة يا كبير", "إيه الهزار ده يا غالي", "عاش يا وحش"],
+  "بيطلب خدمة أو حاجة": ["من غير كلام يا صاحبي", "قلبي معاك", "اطلب بس يا كبير", "على طول يا معلم"]
+};
+function mergeExtraIntentPhrases(){
+  if (!EGY_DICT.intents.length) return;
+  Object.keys(EGY_EXTRA).forEach(name => {
+    const it = EGY_DICT.intents.filter(x => x.name === name)[0];
+    if (!it) return;
+    const have = it.phrases.map(y => egyNorm(y.p));
+    EGY_EXTRA[name].forEach(p => {
+      const n = egyNorm(p);
+      if (have.indexOf(n) < 0) { it.phrases.push({ p: p, near: 0 }); have.push(n); }
+    });
+  });
+}
+function egyUsedList(conv){
+  return (conv && Array.isArray(conv.egyUsed)) ? conv.egyUsed : [];
+}
+function egyAlreadyUsed(phrase, used){
+  const n = egyNorm(phrase);
+  if (!n) return false;
+  for (let i = 0; i < used.length; i++){
+    const u = egyNorm(used[i]);
+    if (!u) continue;
+    if (u.indexOf(n) >= 0) return true;
+    if (n.indexOf(u) >= 0 && u.length > 6) return true;
+  }
+  return false;
+}
+function egyFreshPhrases(phrases, used, limit){
+  const fresh = phrases.filter(p => !egyAlreadyUsed(p.p || p, used));
+  const pool = fresh.length >= 2 ? fresh : phrases;
+  const rot = EGY_DICT.rot % Math.max(pool.length, 1);
+  const out = [];
+  for (let i = 0; i < pool.length && out.length < limit; i++){
+    out.push(pool[(rot + i) % pool.length]);
+  }
+  return out;
+}
+function egyRememberOpening(conv, text){
+  if (!conv || !text) return;
+  const first = String(text).split("\n")[0].trim().slice(0, 80);
+  if (!first) return;
+  const list = Array.isArray(conv.egyUsed) ? conv.egyUsed.slice() : [];
+  if (list.indexOf(first) < 0) list.push(first);
+  conv.egyUsed = list.slice(-10);
+}
 function egyIntent(userText){
   if (!EGY_DICT.intents.length) return null;
   const t = " " + egyNorm(userText) + " ";
@@ -537,7 +592,10 @@ function egyIntent(userText){
     for (let j = 0; j < it.kw.length; j++){
       if (t.indexOf(" " + it.kw[j]) >= 0) {
         const ph = it.phrases.filter(y => y.near <= ui.near);
-        if (ph.length) return { name: it.name, phrases: ph.map(y => y.p) };
+        if (ph.length) {
+          const fresh = egyFreshPhrases(ph, egyUsedList(activeConv()), 3);
+          return { name: it.name, phrases: fresh.map(y => y.p) };
+        }
       }
     }
   }
@@ -545,12 +603,18 @@ function egyIntent(userText){
 }
 function egySystemPrompt(userText, ctxText){
   if (!ui.egy) return null;
-  const picked = egyPickPhrases(userText || "", ctxText || "", 2);
+  const used = egyUsedList(activeConv());
+  let picked = egyPickPhrases(userText || "", ctxText || "", 4).filter(x => !egyAlreadyUsed(x.it.p, used));
+  picked = picked.slice(0, 2);
   if (!picked.length) return EGY_PROMPT;
   const lines = picked.map(x => "- «" + x.it.p + "»" + (x.it.when ? ": " + x.it.when : "") + (x.it.ex ? " (مثال: " + x.it.ex + ")" : ""));
   const intent = egyIntent(userText || "");
+  const usedOpenings = egyUsedList(activeConv()).slice(-4);
+  const noRepeatTxt = usedOpenings.length
+    ? "\n\nمهم: السطور دي اتقالت قبل كده في نفس المحادثة، وممنوع تبدأ ردك بأي واحدة منها أو بحاجة قريبة منها: «" + usedOpenings.join("»، «") + "»."
+    : "";
   const openTxt = intent
-    ? "\n\nاللي بيكلمك دلوقتي " + intent.name + ". ابدأ ردك بعبارة واحدة بس من دول: «" + intent.phrases.slice(0, 2).join("» أو «") + "». العبارة في سطر لوحدها، وبعدها سطر جديد فيه الجواب الكامل. العبارة كلها ماتعديش ١٠ كلمات، وماتجمعش أكتر من نداء واحد (يا صاحبي أو يا غالي أو يا معلم — واحد بس)، وماتزوّدش تحيات ولا بركات ولا تمنيات ورا بعضها."
+    ? "\n\nاللي بيكلمك دلوقتي " + intent.name + ". ابدأ ردك بعبارة واحدة بس من دول: «" + intent.phrases.slice(0, 3).join("» أو «") + "». العبارة في سطر لوحدها، وبعدها سطر جديد فيه الجواب الكامل. العبارة كلها ماتعديش ١٠ كلمات، وماتجمعش أكتر من نداء واحد (يا صاحبي أو يا غالي أو يا معلم — واحد بس)، وماتزوّدش تحيات ولا بركات ولا تمنيات ورا بعضها."
     : "";
   const HEAT_TXT = [
     "مستوى الرد دلوقتي: عادي. خليك خفيف ومهذب، هزار بسيط لو الموقف بيسمح، وماتنزلش على الشخص نفسه.",
@@ -560,7 +624,7 @@ function egySystemPrompt(userText, ctxText){
   const phraseBlock = intent ? "" : ("\n\nعندك عبارات مصرية من الشارع، دي اللي تنفع للموضوع اللي بيتكلم فيه دلوقتي:\n" + lines.join("\n"));
   return EGY_PROMPT +
     phraseBlock +
-    openTxt + "\n\n" + HEAT_TXT[ui.heat] + "\n" + NEAR_TXT[ui.near] +
+    openTxt + noRepeatTxt + "\n\n" + HEAT_TXT[ui.heat] + "\n" + NEAR_TXT[ui.near] +
     "\nإزاي تستخدمها: عبارة واحدة بس في أول الرد، في سطر لوحدها، بحد أقصى ١٠ كلمات. بعدها سطر جديد فيه الجواب الكامل. ممنوع تجمع أكتر من نداء أو تحية أو دعوة في نفس الرد (زي «يا صاحبي» و«يا غالي» و«يا معلم» ورا بعض)، وممنوع تكرر العبارة أو تزوّد بركات وتمنيات. ماتكتبهاش كقايمة وماتقولش إنك بتستخدم مثل أو حكمة. لو الموضوع جد أو حساس (صحة، فلوس، مشكلة كبيرة) سيبك من العبارات ورد واضح ومختصر. لو مفيش عبارة مناسبة، رد عادي من غير أي عبارة.";
 }
 const PRESETS = [
@@ -1752,7 +1816,11 @@ async function send(){
   }
 
   if (!finalErr) {
-    if (ui.egy && bot.text) bot.text = trimOpening(bot.text);
+    if (ui.egy && bot.text) {
+      bot.text = trimOpening(bot.text);
+      egyRememberOpening(conv, bot.text);
+      save();
+    }
     if (!bot.text && !bot.reasoning) bot.text = "(رد فاضي)";
     conv.updatedAt = Date.now();
     save(); renderAll();
@@ -2382,4 +2450,4 @@ initAuth();
 })();
 </script>
 </body>
-  </html>
+      </html>

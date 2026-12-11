@@ -178,6 +178,10 @@ button{cursor:pointer;background:none;border:0}
 .egytoggle.on .dot{opacity:1}
 .mmeta{margin-top:6px;font-size:11px;color:var(--muted)}
 .mmeta bdi{direction:ltr;unicode-bidi:plaintext}
+.mswitch{margin-top:6px;font-size:11px;color:var(--muted)}
+.mswitch bdi{direction:ltr;unicode-bidi:plaintext}
+.paidrow{padding:0 0 12px;border-bottom:1px solid var(--line);margin-bottom:12px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.paidnote{font-size:11px;color:var(--muted);line-height:1.6}
 .autorow{display:flex;align-items:center;gap:8px;width:100%;border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent);border-radius:12px;padding:10px 12px;font-size:13px;font-weight:700;margin-bottom:10px;text-align:start}
 .autorow.sel{background:var(--accent);color:#fff}
 .autorow .as{font-weight:400;font-size:11.5px;opacity:.9;display:block;margin-top:2px}
@@ -304,7 +308,12 @@ button{cursor:pointer;background:none;border:0}
 <div class="sheet" id="sheet-providers">
   <div class="panel">
     <div class="panel-head"><h3>المزوّدون</h3><button class="iconbtn" data-close>✕</button></div>
-    <div class="panel-body"><div class="plist" id="plist"></div></div>
+    <div class="panel-body">
+      <div class="paidrow">
+        <button class="egytoggle" id="btn-paid"><span class="dot"></span><span id="paid-label">التبديل للمدفوع: مقفول</span></button>
+        <div class="paidnote">لما الحصة المجانية تخلص، التطبيق بيبدّل لموديل مجاني تاني لوحده. لو فعّلت ده، ممكن يكمّل على موديل مدفوع لما المجاني كله يخلص.</div>
+      </div>
+      <div class="plist" id="plist"></div></div>
     <div class="panel-foot">
       <button class="primary" id="btn-add-provider">إضافة مزوّد</button>
       <button class="ghost" id="btn-wipe">مسح الكل</button>
@@ -431,7 +440,7 @@ const PRESETS = [
     notes:["بدّل ACCOUNT_ID برقم حسابك في Cloudflare.","سيرفر Cloudflare مابيبعتش سماح للمتصفح، فمحتاج بروكسي كمان."] }
 ];
 let db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
-const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:true, caps:[], egy:true };
+const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:true, caps:[], egy:true, allowPaid:false };
 
 /* ---------- storage ---------- */
 let currentUser = null;
@@ -655,6 +664,18 @@ function messageEl(m){
   } else {
     const t = document.createElement("div"); t.className = "txt"; t.textContent = m.text || "";
     el.appendChild(t);
+    if (m.switches && m.switches.length) {
+      m.switches.forEach(sw => {
+        const d = document.createElement("div");
+        d.className = "mswitch";
+        d.appendChild(document.createTextNode("الحصة خلصت في "));
+        const a = document.createElement("bdi"); a.textContent = sw.from; d.appendChild(a);
+        d.appendChild(document.createTextNode(" — كمّلت على "));
+        const b2 = document.createElement("bdi"); b2.textContent = sw.to; d.appendChild(b2);
+        d.appendChild(document.createTextNode(" · " + sw.toProvider));
+        el.appendChild(d);
+      });
+    }
     if (m.usedModel) {
       const meta = document.createElement("div");
       meta.className = "mmeta";
@@ -1074,6 +1095,21 @@ function renderEgy(){
   b.title = ui.egy ? "شغالة: كل الردود بالعامية المصرية" : "مقفولة";
   $("#egy-label").textContent = ui.egy ? "الشخصية المصرية: شغالة" : "الشخصية المصرية: مقفولة";
 }
+const PAID_KEY = "mmrouter.allowpaid";
+function allowPaidOn(){
+  try { return localStorage.getItem(PAID_KEY) === "1"; } catch (e) { return false; }
+}
+function setAllowPaid(on){
+  ui.allowPaid = !!on;
+  try { localStorage.setItem(PAID_KEY, on ? "1" : "0"); } catch (e) {}
+  renderPaid();
+}
+function renderPaid(){
+  const b = $("#btn-paid");
+  if (!b) return;
+  b.classList.toggle("on", !!ui.allowPaid);
+  $("#paid-label").textContent = ui.allowPaid ? "التبديل للمدفوع: مفتوح" : "التبديل للمدفوع: مقفول";
+}
 function allCandidates(){
   const out = [];
   db.providers.forEach(p => {
@@ -1118,6 +1154,97 @@ function apiMessages(msgs){
     return { role: m.role, content: m.text || "" };
   });
 }
+const QUOTA_RE = /(quota|insufficient|credit|rate.?limit|too many requests|exceeded|تجاوزت|الحصة|الرصيد خلص|خلص رصيد)/i;
+function isQuotaError(err){
+  if (!err) return false;
+  if (err.status === 429 || err.status === 402) return true;
+  return QUOTA_RE.test(String(err.message || err));
+}
+function candFree(c){ return !!(c.free || /:free$/i.test(c.id)); }
+function failoverPool(needImage){
+  return allCandidates().filter(c => {
+    if (needImage && c.mods.indexOf("image") < 0) return false;
+    return candFree(c) || !!ui.allowPaid;
+  }).sort((a, b) => (candFree(b) ? 1 : 0) - (candFree(a) ? 1 : 0));
+}
+const exhausted = {};
+function candKey(pid, id){ return pid + "|" + id; }
+function nextCandidate(pid, tried, needImage){
+  const pool = failoverPool(needImage).filter(c => tried.indexOf(candKey(c.providerId, c.id)) < 0);
+  const same = pool.filter(c => c.providerId === pid);
+  const pick = same[0] || pool[0];
+  if (!pick) return null;
+  const prov = providerById(pick.providerId);
+  if (!prov) return null;
+  return { p: prov, model: pick.id };
+}
+function quotaStop(p, model, tried){
+  const rest = allCandidates().filter(c => tried.indexOf(candKey(c.providerId, c.id)) < 0);
+  const paidLeft = rest.filter(c => !candFree(c));
+  let out = "الحصة المجانية خلصت على " + p.name + " (" + model + ").";
+  if (tried.length > 1) out += "\nجربت " + tried.length + " موديل: " + tried.map(k => String(k).split("|")[1]).join("، ") + " — وكلهم رفضوا الطلب.";
+  if (paidLeft.length && !ui.allowPaid) out += "\nفيه موديلات مدفوعة متاحة عندك، بس التبديل للمدفوع مقفول. لو عايزه، فعّله من «المزوّدون».";
+  else if (!rest.length) out += "\nمفيش موديل تاني متاح عندك يكمّل.";
+  else out += "\nمفيش موديل مناسب تاني يكمّل.";
+  return out;
+}
+async function sendOnce(p, model, messages, bot, botElNow, box){
+  const ep = endpoints(p.proxy || p.base);
+  const res = await fetch(ep.chat, {
+    method:"POST", headers: headersFor(p),
+    body: JSON.stringify({ model: model, messages: messages, stream:true }),
+    signal: ui.aborter.signal
+  });
+  if (!res.ok) {
+    const raw = await res.text();
+    const e = new Error(explainHttp(res.status, raw));
+    e.status = res.status;
+    e.body = raw;
+    throw e;
+  }
+  const ctype = res.headers.get("content-type") || "";
+  if (!res.body || ctype.indexOf("application/json") >= 0) {
+    const j = await res.json();
+    const msg = (j.choices && j.choices[0] && (j.choices[0].message || j.choices[0].delta)) || {};
+    bot.text = msg.content || "";
+    const be = botElNow();
+    if (be) be.textContent = bot.text;
+    return;
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "", reasoning = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream:true });
+    const lines = buf.split("\n");
+    buf = lines.pop();
+    for (const line of lines) {
+      const s = line.trim();
+      if (!s || s.charAt(0) === ":") continue;
+      const payload = s.startsWith("data:") ? s.slice(5).trim() : s;
+      if (!payload || payload === "[DONE]") continue;
+      let json; try { json = JSON.parse(payload); } catch (e) { continue; }
+      const ch = (json.choices && json.choices[0]) || {};
+      const d = ch.delta || ch.message || {};
+      if (d.reasoning_content) reasoning += d.reasoning_content;
+      if (d.reasoning) reasoning += d.reasoning;
+      if (d.content) {
+        bot.text += d.content;
+        let be = botElNow();
+        if (be) be.textContent = bot.text;
+        box.scrollTop = box.scrollHeight;
+      }
+      if (json.error) {
+        const e = new Error("المزوّد وقف الرد: " + (json.error.message || JSON.stringify(json.error)));
+        e.streamError = true;
+        throw e;
+      }
+    }
+  }
+  if (reasoning) bot.reasoning = reasoning;
+}
 async function send(){
   if (ui.streaming) return;
   const text = $("#text").value.trim();
@@ -1144,7 +1271,7 @@ async function send(){
   const user = { id: uid("m"), role:"user", text: text, images: images };
   conv.messages.push(user);
   if (!conv.title) conv.title = (text || "صورة").slice(0, 40);
-  const bot = { id: uid("m"), role:"assistant", text:"", usedModel: model, usedProvider: p.name, auto: !!autoPicked };
+  const bot = { id: uid("m"), role:"assistant", text:"", usedModel: model, usedProvider: p.name, auto: !!autoPicked, switches: [] };
   conv.messages.push(bot);
   conv.updatedAt = Date.now();
   $("#text").value = ""; $("#text").style.height = "auto";
@@ -1152,66 +1279,57 @@ async function send(){
   save(); renderAll();
 
   const box = $("#chat");
-  const botEl = box.querySelector('[data-id="' + bot.id + '"] .txt');
+  const botElNow = () => box.querySelector('[data-id="' + bot.id + '"] .txt');
   ui.aborter = new AbortController();
   setBusy(true);
 
-  const ep = endpoints(p.proxy || p.base);
-  try {
-    const res = await fetch(ep.chat, {
-      method:"POST", headers: headersFor(p),
-      body: JSON.stringify({ model: model, messages: (ui.egy ? [{ role:"system", content: EGY_PROMPT }] : []).concat(apiMessages(conv.messages.slice(0, -1))), stream:true }),
-      signal: ui.aborter.signal
-    });
-    if (!res.ok) throw new Error(explainHttp(res.status, await res.text()));
-    const ctype = res.headers.get("content-type") || "";
-    if (!res.body || ctype.indexOf("application/json") >= 0) {
-      const j = await res.json();
-      const msg = (j.choices && j.choices[0] && (j.choices[0].message || j.choices[0].delta)) || {};
-      bot.text = msg.content || "";
-      if (botEl) botEl.textContent = bot.text;
-    } else {
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = "", reasoning = "";
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream:true });
-        const lines = buf.split("\n");
-        buf = lines.pop();
-        for (const line of lines) {
-          const s = line.trim();
-          if (!s || s.charAt(0) === ":") continue;
-          const payload = s.startsWith("data:") ? s.slice(5).trim() : s;
-          if (!payload || payload === "[DONE]") continue;
-          let json; try { json = JSON.parse(payload); } catch (e) { continue; }
-          const ch = (json.choices && json.choices[0]) || {};
-          const d = ch.delta || ch.message || {};
-          if (d.reasoning_content) reasoning += d.reasoning_content;
-          if (d.reasoning) reasoning += d.reasoning;
-          if (d.content) {
-            bot.text += d.content;
-            if (botEl) botEl.textContent = bot.text;
-            box.scrollTop = box.scrollHeight;
-          }
-          if (json.error) throw new Error("المزوّد وقف الرد: " + (json.error.message || JSON.stringify(json.error)));
-        }
-      }
-      if (reasoning) bot.reasoning = reasoning;
+  const baseMsgs = (ui.egy ? [{ role:"system", content: EGY_PROMPT }] : []).concat(apiMessages(conv.messages.slice(0, -1)));
+  const needImage = images.length > 0;
+  const tried = [];
+  const MAX_SWITCHES = 3;
+  let finalErr = null;
+
+  if (exhausted[candKey(p.id, model)]) {
+    const alt = nextCandidate(p.id, [candKey(p.id, model)], needImage);
+    if (alt) { p = alt.p; model = alt.model; }
+  }
+
+  for (;;) {
+    tried.push(candKey(p.id, model));
+    bot.usedModel = model;
+    bot.usedProvider = p.name;
+    bot.text = ""; bot.reasoning = "";
+    const be0 = botElNow();
+    if (be0) be0.textContent = "";
+    try {
+      await sendOnce(p, model, baseMsgs, bot, botElNow, box);
+      break;
+    } catch (err) {
+      if (ui.aborter && ui.aborter.signal.aborted) { finalErr = "تم الإيقاف."; break; }
+      const msg = (err && err.message) || String(err);
+      if (!isQuotaError(err)) { finalErr = (/\(\d{3}\)/.test(msg) || msg.indexOf("المزوّد") === 0 ? msg : explainNetwork(err, p)); break; }
+      exhausted[candKey(p.id, model)] = true;
+      const alt = bot.switches.length < MAX_SWITCHES ? nextCandidate(p.id, tried, needImage) : null;
+      if (!alt) { finalErr = quotaStop(p, model, tried); break; }
+      bot.switches.push({ from: model, fromProvider: p.name, to: alt.model, toProvider: alt.p.name });
+      p = alt.p;
+      model = alt.model;
+      save(); renderAll();
+      await new Promise(r => setTimeout(r, 500));
     }
+  }
+
+  if (!finalErr) {
     if (!bot.text && !bot.reasoning) bot.text = "(رد فاضي)";
     conv.updatedAt = Date.now();
     save(); renderAll();
-  } catch (err) {
-    const msg = (err && err.message) || String(err);
+  } else {
     if (bot.text || bot.reasoning) { save(); renderAll(); }
     else { conv.messages.pop(); save(); renderAll(); }
-    const aborted = ui.aborter && ui.aborter.signal.aborted;
-    appendError(aborted ? "تم الإيقاف." : (/\(\d{3}\)/.test(msg) || msg.indexOf("المزوّد") === 0 ? msg : explainNetwork(err, p)));
-  } finally {
-    ui.aborter = null; setBusy(false);
+    appendError(finalErr);
   }
+  ui.aborter = null;
+  setBusy(false);
 }
 
 /* ---------- events ---------- */
@@ -1438,6 +1556,9 @@ renderPresets();
 ui.egy = egyOn();
 renderEgy();
 $("#btn-egy").onclick = () => setEgy(!ui.egy);
+ui.allowPaid = allowPaidOn();
+renderPaid();
+$("#btn-paid").onclick = () => setAllowPaid(!ui.allowPaid);
 initAuth();
 })();
 </script>

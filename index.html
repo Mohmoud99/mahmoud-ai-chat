@@ -444,7 +444,11 @@ function egyNorm(s){
     .replace(/\u0629/g, "\u0647")
     .replace(/[^\u0621-\u064Aa-zA-Z0-9\s]/g, " ")
     .replace(/\s+/g, " ").trim().toLowerCase()
-    .split(" ").map(w => (w.length > 4 && w.indexOf("\u0627\u0644") === 0) ? w.slice(2) : w).join(" ");
+    .split(" ").map(w => {
+      if (w.length > 4 && (w.charAt(0) === "\u0648" || w.charAt(0) === "\u0641")) w = w.slice(1);
+      if (w.length > 4 && w.indexOf("\u0627\u0644") === 0) w = w.slice(2);
+      return w;
+    }).join(" ");
 }
 async function loadEgyDict(){
   try {
@@ -494,12 +498,14 @@ function egyPickPhrases(text, ctxText, limit){
   all.sort((a, b) => b.s - a.s);
   const out = [], seen = {};
   const add = x => { const k = egyNorm(x.it.p); if (seen[k] || out.length >= limit) return; seen[k] = 1; out.push(x); };
-  all.filter(x => x.s > 0).slice(0, 3).forEach(add);
-  let pool;
-  if (out.length) pool = all.filter(x => x.gid === out[0].gid);
-  else { pool = all.filter(x => x.gid === "daily"); if (!pool.length) pool = all; }
-  const start = pool.length ? (EGY_DICT.rot % pool.length) : 0;
-  for (let i = 0; i < pool.length && out.length < limit; i++) add(pool[(start + i) % pool.length]);
+  all.filter(x => x.s > 0).slice(0, limit).forEach(add);
+  if (out.length < limit) {
+    const gid = out.length ? out[0].gid : "daily";
+    let pool = all.filter(x => x.gid === gid);
+    if (!pool.length) pool = all;
+    const start = pool.length ? (EGY_DICT.rot % pool.length) : 0;
+    for (let i = 0; i < pool.length && out.length < limit; i++) add(pool[(start + i) % pool.length]);
+  }
   EGY_DICT.rot = (EGY_DICT.rot + 3) % 1009;
   return out;
 }

@@ -301,6 +301,7 @@ button{cursor:pointer;background:none;border:0}
         <div class="egybar">
           <button class="egytoggle" id="btn-egy"><span class="dot"></span><span id="egy-label">الشخصية المصرية</span></button>
           <button class="egytoggle" id="btn-heat"><span class="dot"></span><span id="heat-label">الرد: عادي</span></button>
+          <button class="egytoggle" id="btn-near"><span class="dot"></span><span id="near-label">الصحاب: عادي</span></button>
         </div>
         <div class="attaches" id="attaches"></div>
         <div class="box">
@@ -430,6 +431,9 @@ const STORE_KEY = "mmrouter.v2";
 const EGY_KEY = "mmrouter.egy";
 const HEAT_KEY = "mmrouter.heat";
 const HEAT_NAMES = ["عادي", "تقيل شوية", "جامد"];
+const NEAR_KEY = "mmrouter.near";
+const NEAR_NAMES = ["عادي", "جدع", "عشرة", "مقرّب"];
+const NEAR_TITLES = ["صاحب عادي", "صاحب جدع", "عشرة عمر", "مقرّب جدًا"];
 const AUTO = "__auto__";
 const EGY_PROMPT = "اتكلم معايا بالعامية المصرية وبساطة، كلام قصير وواضح من غير فصحى ولا رسميات، من غير ما تشرح إنك بتتكلم مصري.";
 
@@ -461,6 +465,7 @@ async function loadEgyDict(){
       items: g.items.filter(it => it && it.p).map(it => ({
         p: String(it.p), when: String(it.when || ""), ex: String(it.ex || ""),
         heat: (it.heat === 0 || it.heat === 1 || it.heat === 2) ? it.heat : ((g.heat === 0 || g.heat === 1 || g.heat === 2) ? g.heat : 0),
+        near: (it.near === 0 || it.near === 1 || it.near === 2 || it.near === 3) ? it.near : ((g.near === 0 || g.near === 1 || g.near === 2 || g.near === 3) ? g.near : 0),
         tags: ((Array.isArray(it.tags) ? it.tags : []).concat(Array.isArray(g.tags) ? g.tags : []))
                 .join(" ").replace(/-/g, " ").split(" ").map(egyNorm).filter(Boolean),
         norm: egyNorm(it.p + " " + (it.when || ""))
@@ -493,6 +498,7 @@ function egyPickPhrases(text, ctxText, limit){
   const all = [];
   EGY_DICT.groups.forEach(g => g.items.forEach(it => {
     if (it.heat > ui.heat) return;
+    if (it.near > ui.near) return;
     all.push({ it: it, gid: g.id, s: egyScore(tokens, it) + egyScore(ctxTokens, it) * 0.5 });
   }));
   all.sort((a, b) => b.s - a.s);
@@ -509,6 +515,12 @@ function egyPickPhrases(text, ctxText, limit){
   EGY_DICT.rot = (EGY_DICT.rot + 3) % 1009;
   return out;
 }
+const NEAR_TXT = [
+  "درجة القرب: صاحب عادي. خليك ودود ومحترم من غير دلع ولا كلام عواطف زيادة.",
+  "درجة القرب: صاحب جدع. هزار ومداعبة عادية بين أصحاب، وتقدر تناديه يا صاحبي أو يا معلم.",
+  "درجة القرب: عشرة عمر. كلام فيه دفء وثقة، زي «يا أخويا» و«إنت مش غريب».",
+  "درجة القرب: مقرب جدًا. كلام فيه محبة صريحة ودلع زي ما الأصحاب المقرّبين بيتكلموا."
+];
 function egySystemPrompt(userText, ctxText){
   if (!ui.egy) return null;
   const picked = egyPickPhrases(userText || "", ctxText || "", 5);
@@ -521,7 +533,7 @@ function egySystemPrompt(userText, ctxText){
   ];
   return EGY_PROMPT +
     "\n\nعندك عبارات مصرية من الشارع، دي اللي تنفع للموضوع اللي بيتكلم فيه دلوقتي:\n" + lines.join("\n") +
-    "\n\n" + HEAT_TXT[ui.heat] +
+    "\n\n" + HEAT_TXT[ui.heat] + "\n" + NEAR_TXT[ui.near] +
     "\nإزاي تستخدمها: استخدم عبارة واحدة منهم في ردك لو مناسبة للموقف (واتنين بالكتير لو الرد طويل). حطها جوه الكلام طبيعي كأنك مصري بيتكلم، وماتكتبهاش كقايمة وماتقولش إنك بتستخدم مثل أو حكمة. لو الموضوع جد أو حساس (صحة، فلوس، مشكلة كبيرة) سيبك من العبارات ورد واضح ومختصر. لو مفيش عبارة مناسبة، رد عادي من غير أي عبارة.";
 }
 const PRESETS = [
@@ -555,7 +567,7 @@ const PRESETS = [
     notes:["بدّل ACCOUNT_ID برقم حسابك في Cloudflare.","سيرفر Cloudflare مابيبعتش سماح للمتصفح، فمحتاج بروكسي كمان."] }
 ];
 let db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
-const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:true, caps:[], egy:true, heat:0, allowPaid:false, speakingId:null };
+const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:true, caps:[], egy:true, heat:0, near:1, allowPaid:false, speakingId:null };
 
 /* ---------- storage ---------- */
 let currentUser = null;
@@ -1232,6 +1244,22 @@ function setEgy(on){
   try { localStorage.setItem(EGY_KEY, on ? "1" : "0"); } catch (e) {}
   renderEgy();
 }
+function nearOn(){
+  try { const v = parseInt(localStorage.getItem(NEAR_KEY), 10); return (v >= 0 && v <= 3) ? v : 1; } catch (e) { return 1; }
+}
+function setNear(n){
+  ui.near = (n >= 0 && n <= 3) ? n : 1;
+  try { localStorage.setItem(NEAR_KEY, String(ui.near)); } catch (e) {}
+  renderNear();
+}
+function renderNear(){
+  const b = $("#btn-near");
+  if (!b) return;
+  b.hidden = !ui.egy;
+  b.classList.toggle("on", ui.near > 0);
+  b.title = "درجة القرب مع اللي بتكلمه: " + NEAR_TITLES[ui.near];
+  $("#near-label").textContent = "الصحاب: " + NEAR_NAMES[ui.near];
+}
 function heatOn(){
   try { const v = parseInt(localStorage.getItem(HEAT_KEY), 10); return (v === 1 || v === 2) ? v : 0; } catch (e) { return 0; }
 }
@@ -1247,6 +1275,7 @@ function renderHeat(){
   b.classList.toggle("on", ui.heat > 0);
   b.title = "مستوى الرد في الشخصية المصرية: " + HEAT_NAMES[ui.heat];
   $("#heat-label").textContent = "الرد: " + HEAT_NAMES[ui.heat];
+  renderNear();
 }
 function renderEgy(){
   const b = $("#btn-egy");
@@ -1734,7 +1763,7 @@ function payloadFromLocal(){
   });
   const convs = db.conversations.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   const out = { v:1, providers: provs, conversations: convs, deleted: deleted,
-                settings: { egy: ui.egy, allowPaid: ui.allowPaid, heat: ui.heat }, savedAt: Date.now() };
+                settings: { egy: ui.egy, allowPaid: ui.allowPaid, heat: ui.heat, near: ui.near }, savedAt: Date.now() };
   // حد أقصى لحجم المستند: نسيب أحدث المحادثات بس
   let json = JSON.stringify(out);
   while (json.length > SYNC_MAX_BYTES && out.conversations.length > 1) {
@@ -1803,6 +1832,7 @@ function applyPayload(p){
     if (p.settings) {
       if (typeof p.settings.egy === "boolean") { ui.egy = p.settings.egy; setEgy(ui.egy); }
       if (typeof p.settings.heat === "number") { setHeat(p.settings.heat); }
+      if (typeof p.settings.near === "number") { setNear(p.settings.near); }
       if (typeof p.settings.allowPaid === "boolean") { ui.allowPaid = p.settings.allowPaid; renderPaid(); }
     }
     if (!db.providers.find(x => x.id === db.activeProviderId)) db.activeProviderId = db.providers[0] ? db.providers[0].id : null;
@@ -2134,11 +2164,13 @@ initTheme();
 renderPresets();
 ui.egy = egyOn();
 ui.heat = heatOn();
+ui.near = nearOn();
 renderEgy();
 renderHeat();
 loadEgyDict();
 $("#btn-egy").onclick = () => setEgy(!ui.egy);
 $("#btn-heat").onclick = () => setHeat((ui.heat + 1) % 3);
+$("#btn-near").onclick = () => setNear((ui.near + 1) % 4);
 ui.allowPaid = allowPaidOn();
 renderPaid();
 loadVoices();

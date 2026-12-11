@@ -207,6 +207,8 @@ button{cursor:pointer;background:none;border:0}
 .caps svg{display:block}
 .badge{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);flex:none;white-space:nowrap}
 .badge.free{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+.badge.exp{color:#b26b00;border-color:#b26b00}
+.badge.paid{color:var(--danger);border-color:var(--danger)}
 .list-empty{color:var(--muted);font-size:14px;padding:16px 4px;text-align:center}
 .auth{position:fixed;inset:0;z-index:70;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px}
 .auth[hidden]{display:none}
@@ -591,7 +593,7 @@ const PRESETS = [
     notes:["بدّل ACCOUNT_ID برقم حسابك في Cloudflare.","سيرفر Cloudflare مابيبعتش سماح للمتصفح، فمحتاج بروكسي كمان."] }
 ];
 let db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
-const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:true, caps:[], egy:true, heat:0, near:1, allowPaid:false, speakingId:null };
+const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:false, caps:[], egy:true, heat:0, near:1, allowPaid:false, speakingId:null };
 
 /* ---------- storage ---------- */
 let currentUser = null;
@@ -987,6 +989,35 @@ function formValues(){
 function formStatus(text, ok){
   const el = $("#form-status"); el.textContent = text || ""; el.className = "status " + (ok ? "ok" : "bad");
 }
+const NON_CHAT_RE = /(embed|embedding|rerank|re-rank|classif|moderation|guard|safeguard|safety-filter|whisper|transcri|\btts\b|text-to-speech|dall-?e|stable-?diffusion|sdxl|\bflux\b|midjourney|upscal|\bocr\b)/i;
+function isChatModel(m){
+  if (!m || !m.id) return false;
+  if (m.chat === false) return false;
+  if (NON_CHAT_RE.test(m.id)) return false;
+  if (Array.isArray(m.out) && m.out.length) {
+    if (m.out.indexOf("text") < 0) return false;
+    if (m.out.indexOf("image") >= 0 || m.out.indexOf("video") >= 0 || m.out.indexOf("audio") >= 0) return false;
+  }
+  if (Array.isArray(m.inp) && m.inp.length && m.inp.indexOf("text") < 0) return false;
+  return true;
+}
+const EXP_RE = /(preview|beta|experimental|(^|[-/:])exp([-/:]|$)|alpha|canary|trial)/i;
+function isFreeish(m){
+  if (!m) return false;
+  if (isFreeModel(m)) return true;
+  return /:free$/i.test(m.id || "");
+}
+function isPaidModel(m){
+  const pl = priceLabel(m);
+  return !!(pl && !pl.free);
+}
+function modelKind(m){
+  const pl = priceLabel(m);
+  if (isFreeish(m)) return { label:"مجاني", cls:"free", price:null };
+  if (EXP_RE.test(m.id || "")) return { label:"تجريبي", cls:"exp", price: (pl && !pl.free) ? pl.text : null };
+  if (pl && !pl.free) return { label:"مدفوع", cls:"paid", price: pl.text };
+  return { label:"سعر غير معلن", cls:"", price:null };
+}
 async function fetchModelsFor(p){
   const ep = endpoints(p.proxy || p.base);
   const res = await fetch(ep.models, { headers: headersFor(p) });
@@ -996,6 +1027,10 @@ async function fetchModelsFor(p){
   return arr.map(m => {
     const out = { id: m.id || m.name || m.model || String(m), pricing: m.pricing || null };
     const arch = m.architecture || {};
+    const low = arr0 => Array.isArray(arr0) && arr0.length ? arr0.map(x => String(x).toLowerCase()) : null;
+    const outMods = low(arch.output_modalities), inMods = low(arch.input_modalities);
+    if (outMods) out.out = outMods;
+    if (inMods) out.inp = inMods;
     const mods = [];
     const add = v => { if (typeof v === "string") { const t = v.toLowerCase(); if (mods.indexOf(t) < 0) mods.push(t); } };
     [].concat(arch.input_modalities || [], arch.output_modalities || [], m.modalities || []).forEach(add);
@@ -1011,15 +1046,17 @@ async function doFetchModels(fromForm){
   const old = btn.textContent;
   btn.disabled = true; btn.textContent = "بيجيب…";
   try {
-    const models = await fetchModelsFor(p);
+    const rawModels = await fetchModelsFor(p);
+    const models = rawModels.filter(isChatModel);
+    const dropped = rawModels.length - models.length;
     if (fromForm) {
       ui.fetched = models;
-      formStatus("وصل " + models.length + " موديل. اضغط حفظ.", true);
+      formStatus("وصل " + models.length + " موديل" + (dropped ? " (شيلنا " + dropped + " موديل مش محادثة)" : "") + ". اضغط حفظ.", true);
     } else {
       const c = activeConv();
       const target = providerById(c && c.providerId) || activeProvider();
       if (target) { target.models = models; save(); }
-      renderModels(); toast("وصل " + models.length + " موديل");
+      renderModels(); toast("وصل " + models.length + " موديل" + (dropped ? " (شيلنا " + dropped + " مش محادثة)" : ""));
     }
   } catch (err) {
     const msg = (err && err.message && /\(\d{3}\)/.test(err.message)) ? err.message : explainNetwork(err, p);
@@ -1124,8 +1161,8 @@ function renderModels(){
   const box = $("#mlist"); box.innerHTML = "";
   if (!p) { box.innerHTML = '<div class="list-empty">اختار مزوّد الأول.</div>'; return; }
   renderAutoRow();
-  const all = p.models || [];
-  const free = all.filter(isFreeModel);
+  const all = (p.models || []).filter(isChatModel);
+  const free = all.filter(isFreeish);
   const priced = all.filter(m => m.pricing);
   const unpriced = all.length - priced.length;
   const pool = ui.freeOnly ? free : all;
@@ -1161,9 +1198,9 @@ function renderModels(){
     b.appendChild(mid);
     const caps = capsEl(m);
     if (caps) b.appendChild(caps);
-    const pl = priceLabel(m);
-    if (pl) { const bd = document.createElement("span"); bd.className = "badge" + (pl.free ? " free" : ""); bd.textContent = pl.text; b.appendChild(bd); }
-    else { const bd = document.createElement("span"); bd.className = "badge"; bd.textContent = "سعر غير معلن"; b.appendChild(bd); }
+    const kd = modelKind(m);
+    const kb = document.createElement("span"); kb.className = "badge " + kd.cls; kb.textContent = kd.label; b.appendChild(kb);
+    if (kd.price) { const pb = document.createElement("span"); pb.className = "badge"; pb.textContent = kd.price; b.appendChild(pb); }
     b.onclick = () => {
       p.model = m.id; p.updatedAt = Date.now();
       const c2 = activeConv();
@@ -1332,7 +1369,7 @@ function renderKeysLocal(){
 function allCandidates(){
   const out = [];
   db.providers.forEach(p => {
-    (p.models || []).forEach(m => {
+    (p.models || []).filter(isChatModel).forEach(m => {
       out.push({ providerId:p.id, providerName:p.name, id:m.id, mods: Array.isArray(m.mods) ? m.mods : [],
                  pricing: m.pricing || null, free: isFreeModel(m) });
     });
@@ -1407,11 +1444,11 @@ function quotaStop(p, model, tried){
   else out += "\nمفيش موديل مناسب تاني يكمّل.";
   return out;
 }
-async function sendOnce(p, model, messages, bot, botElNow, box){
+async function sendOnce(p, model, messages, bot, botElNow, box, noStream){
   const ep = endpoints(p.proxy || p.base);
   const res = await fetch(ep.chat, {
     method:"POST", headers: headersFor(p),
-    body: JSON.stringify({ model: model, messages: messages, stream:true }),
+    body: JSON.stringify({ model: model, messages: messages, stream: !noStream }),
     signal: ui.aborter.signal
   });
   if (!res.ok) {
@@ -1419,6 +1456,7 @@ async function sendOnce(p, model, messages, bot, botElNow, box){
     const e = new Error(explainHttp(res.status, raw));
     e.status = res.status;
     e.body = raw;
+    if (!noStream && (res.status === 400 || res.status === 422) && /stream|classif|not support|unsupported|invalid_request/i.test(raw)) e.streamRefused = true;
     throw e;
   }
   const ctype = res.headers.get("content-type") || "";
@@ -1544,6 +1582,19 @@ async function send(){
     if (!model) { openSheet("sheet-models"); renderModels(); return; }
   }
 
+  const findModel = id => (p.models || []).filter(m => m.id === id)[0];
+  const chosenObj = findModel(model);
+  if (chosenObj && !isChatModel(chosenObj)) {
+    const alt = (p.models || []).filter(isChatModel)[0];
+    if (!alt) { appendError("الموديل المختار مش موديل محادثة، ومفيش موديل محادثة تاني عند «" + p.name + "». اضغط «تحديث القائمة» في شيت الموديلات."); return; }
+    model = alt.id;
+    toast("الموديل ده مش موديل محادثة، بدّلت لـ " + alt.id);
+  }
+  if (chosenObj && isPaidModel(chosenObj) && !ui.allowPaid) {
+    appendError("الموديل «" + model + "» مدفوع (" + ((priceLabel(chosenObj) || {}).text || "سعر غير معلن") + ")، ومفيش حاجة هتتبعت لحد ما تفتح «التبديل للمدفوع» من «المزوّدون».");
+    return;
+  }
+
   const user = { id: uid("m"), role:"user", text: text, images: images };
   conv.messages.push(user);
   if (!conv.title) conv.title = (text || "صورة").slice(0, 40);
@@ -1571,6 +1622,8 @@ async function send(){
     if (alt) { p = alt.p; model = alt.model; }
   }
 
+  let noStream = false;
+  let retriedNoStream = false;
   for (;;) {
     tried.push(candKey(p.id, model));
     bot.usedModel = model;
@@ -1579,10 +1632,16 @@ async function send(){
     const be0 = botElNow();
     if (be0) be0.textContent = "";
     try {
-      await sendOnce(p, model, baseMsgs, bot, botElNow, box);
+      await sendOnce(p, model, baseMsgs, bot, botElNow, box, noStream);
       break;
     } catch (err) {
       if (ui.aborter && ui.aborter.signal.aborted) { finalErr = "تم الإيقاف."; break; }
+      if (err && err.streamRefused && !retriedNoStream) {
+        retriedNoStream = true;
+        noStream = true;
+        toast("المزوّد رفض الستريمنج للموديل ده، هجرب من غير ستريمنج.");
+        continue;
+      }
       const msg = (err && err.message) || String(err);
       if (!isQuotaError(err)) { finalErr = (/\(\d{3}\)/.test(msg) || msg.indexOf("المزوّد") === 0 ? msg : explainNetwork(err, p)); break; }
       exhausted[candKey(p.id, model)] = true;
@@ -2207,4 +2266,4 @@ initAuth();
 })();
 </script>
 </body>
-</html>
+  </html>

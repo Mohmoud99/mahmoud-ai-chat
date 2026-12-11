@@ -178,6 +178,10 @@ button{cursor:pointer;background:none;border:0}
 .egytoggle.on .dot{opacity:1}
 .mmeta{margin-top:6px;font-size:11px;color:var(--muted)}
 .mmeta bdi{direction:ltr;unicode-bidi:plaintext}
+.mact{margin-top:8px;display:flex;gap:8px;align-items:center}
+.speakbtn{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);background:var(--bg);color:var(--muted);border-radius:999px;padding:4px 10px;font-size:11px;line-height:1}
+.speakbtn.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:700}
+.speakbtn svg{width:13px;height:13px;display:block}
 .mswitch{margin-top:6px;font-size:11px;color:var(--muted)}
 .mswitch bdi{direction:ltr;unicode-bidi:plaintext}
 .paidrow{padding:0 0 12px;border-bottom:1px solid var(--line);margin-bottom:12px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
@@ -440,7 +444,7 @@ const PRESETS = [
     notes:["بدّل ACCOUNT_ID برقم حسابك في Cloudflare.","سيرفر Cloudflare مابيبعتش سماح للمتصفح، فمحتاج بروكسي كمان."] }
 ];
 let db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
-const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:true, caps:[], egy:true, allowPaid:false };
+const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:true, caps:[], egy:true, allowPaid:false, speakingId:null };
 
 /* ---------- storage ---------- */
 let currentUser = null;
@@ -675,6 +679,21 @@ function messageEl(m){
         d.appendChild(document.createTextNode(" · " + sw.toProvider));
         el.appendChild(d);
       });
+    }
+    if (m.text) {
+      const act = document.createElement("div");
+      act.className = "mact";
+      const btn = document.createElement("button");
+      btn.className = "speakbtn";
+      btn.dataset.speak = m.id;
+      btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>';
+      const lab = document.createElement("span");
+      lab.className = "speak-label";
+      lab.textContent = ui.speakingId === m.id ? "وقّف" : "اسمع";
+      if (ui.speakingId === m.id) btn.classList.add("on");
+      btn.appendChild(lab);
+      act.appendChild(btn);
+      el.appendChild(act);
     }
     if (m.usedModel) {
       const meta = document.createElement("div");
@@ -1245,6 +1264,63 @@ async function sendOnce(p, model, messages, bot, botElNow, box){
   }
   if (reasoning) bot.reasoning = reasoning;
 }
+let VOICES = [];
+function loadVoices(){
+  try { VOICES = (window.speechSynthesis && speechSynthesis.getVoices()) || []; } catch (e) { VOICES = []; }
+}
+function voiceSupported(){
+  return typeof window.speechSynthesis !== "undefined" && typeof window.SpeechSynthesisUtterance !== "undefined";
+}
+function arabicVoice(){
+  const ar = VOICES.filter(v => /^ar/i.test(v.lang || ""));
+  if (!ar.length) return null;
+  const egy = ar.filter(v => /[-_]eg$/i.test((v.lang || "").replace("_", "-")) || /egypt|مصر/i.test(v.name || ""));
+  return egy[0] || ar[0];
+}
+function refreshSpeakBtns(){
+  document.querySelectorAll(".speakbtn").forEach(b => {
+    const on = ui.speakingId && b.dataset.speak === ui.speakingId;
+    b.classList.toggle("on", !!on);
+    const lab = b.querySelector(".speak-label");
+    if (lab) lab.textContent = on ? "وقّف" : "اسمع";
+  });
+}
+function stopSpeech(){
+  try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
+  ui.speakingId = null;
+  refreshSpeakBtns();
+}
+function speakMessage(m){
+  if (!voiceSupported()) { toast("المتصفح ده مابيدعمش القراءة الصوتية."); return; }
+  if (ui.speakingId === m.id) { stopSpeech(); return; }
+  stopSpeech();
+  const text = (m.text || "").trim();
+  if (!text) return;
+  loadVoices();
+  const v = arabicVoice();
+  if (!v) {
+    toast("مفيش صوت عربي على الجهاز ده، فمش هقرا الرد بصوت غلط. تقدر تضيف صوت عربي من إعدادات الجهاز.");
+    return;
+  }
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = v;
+  u.lang = v.lang || "ar-EG";
+  u.rate = 1;
+  u.onend = () => { if (ui.speakingId === m.id) { ui.speakingId = null; refreshSpeakBtns(); } };
+  u.onerror = () => { if (ui.speakingId === m.id) { ui.speakingId = null; refreshSpeakBtns(); } };
+  ui.speakingId = m.id;
+  try { speechSynthesis.speak(u); }
+  catch (e) { ui.speakingId = null; toast("ماحصلش تشغيل الصوت."); }
+  refreshSpeakBtns();
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest(".speakbtn");
+  if (!b) return;
+  const conv = activeConv();
+  if (!conv) return;
+  const m = (conv.messages || []).filter(x => x.id === b.dataset.speak)[0];
+  if (m) speakMessage(m);
+});
 async function send(){
   if (ui.streaming) return;
   const text = $("#text").value.trim();
@@ -1558,6 +1634,11 @@ renderEgy();
 $("#btn-egy").onclick = () => setEgy(!ui.egy);
 ui.allowPaid = allowPaidOn();
 renderPaid();
+loadVoices();
+if (window.speechSynthesis) {
+  speechSynthesis.onvoiceschanged = loadVoices;
+  setTimeout(loadVoices, 600);
+}
 $("#btn-paid").onclick = () => setAllowPaid(!ui.allowPaid);
 initAuth();
 })();

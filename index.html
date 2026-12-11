@@ -300,6 +300,7 @@ button{cursor:pointer;background:none;border:0}
       <div class="composer-inner">
         <div class="egybar">
           <button class="egytoggle" id="btn-egy"><span class="dot"></span><span id="egy-label">الشخصية المصرية</span></button>
+          <button class="egytoggle" id="btn-heat"><span class="dot"></span><span id="heat-label">الرد: عادي</span></button>
         </div>
         <div class="attaches" id="attaches"></div>
         <div class="box">
@@ -427,8 +428,96 @@ import { getFirestore, doc, getDoc, setDoc, runTransaction, onSnapshot }
 const $ = (s, r) => (r || document).querySelector(s);
 const STORE_KEY = "mmrouter.v2";
 const EGY_KEY = "mmrouter.egy";
+const HEAT_KEY = "mmrouter.heat";
+const HEAT_NAMES = ["عادي", "تقيل شوية", "جامد"];
 const AUTO = "__auto__";
 const EGY_PROMPT = "اتكلم معايا بالعامية المصرية وبساطة، كلام قصير وواضح من غير فصحى ولا رسميات، من غير ما تشرح إنك بتتكلم مصري.";
+
+/* ---------- قاموس العامية المصرية: بيتحمّل من egy-phrases.json ---------- */
+const EGY_DICT = { groups: [], ready: false, rot: 0 };
+const EGY_STOP = ("انا انت انتي هو هي احنا انتم هم من في علي عن مع الي اللي ده دي دا كده كدا ايه ايش ليه لاني عشان علشان بس كان كانت يكون ممكن عايز عاوز نفسي حاجه حاجة ازاي اوي قوي جدا كمان تاني برضو يعني ولا او لو ثم لكن مش ما لا فين امتي مين خلاص بقى بقي فيه فيها عليه عليها قال قالت اقول بقول").split(" ");
+function egyNorm(s){
+  return String(s || "")
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, "")
+    .replace(/[\u0623\u0625\u0622\u0671]/g, "\u0627")
+    .replace(/\u0649/g, "\u064A").replace(/\u0626/g, "\u064A").replace(/\u0624/g, "\u0648")
+    .replace(/\u0629/g, "\u0647")
+    .replace(/[^\u0621-\u064Aa-zA-Z0-9\s]/g, " ")
+    .replace(/\s+/g, " ").trim().toLowerCase()
+    .split(" ").map(w => (w.length > 4 && w.indexOf("\u0627\u0644") === 0) ? w.slice(2) : w).join(" ");
+}
+async function loadEgyDict(){
+  try {
+    const r = await fetch("egy-phrases.json", { cache: "no-store" });
+    if (!r.ok) return;
+    const d = await r.json();
+    const gs = (d && Array.isArray(d.groups)) ? d.groups : [];
+    EGY_DICT.groups = gs.filter(g => g && Array.isArray(g.items)).map(g => ({
+      id: String(g.id || ""), name: String(g.name || ""),
+      items: g.items.filter(it => it && it.p).map(it => ({
+        p: String(it.p), when: String(it.when || ""), ex: String(it.ex || ""),
+        heat: (it.heat === 0 || it.heat === 1 || it.heat === 2) ? it.heat : ((g.heat === 0 || g.heat === 1 || g.heat === 2) ? g.heat : 0),
+        tags: ((Array.isArray(it.tags) ? it.tags : []).concat(Array.isArray(g.tags) ? g.tags : []))
+                .join(" ").split(" ").map(egyNorm).filter(Boolean),
+        norm: egyNorm(it.p + " " + (it.when || ""))
+      }))
+    })).filter(g => g.items.length);
+    EGY_DICT.ready = EGY_DICT.groups.length > 0;
+  } catch (e) {}
+}
+function egyTokens(s){
+  return egyNorm(s).split(" ").filter(w => w.length > 2 && EGY_STOP.indexOf(w) < 0);
+}
+function egyScore(tokens, it){
+  let s = 0;
+  for (let i = 0; i < tokens.length; i++){
+    const t = tokens[i];
+    let hit = 0;
+    for (let j = 0; j < it.tags.length; j++){
+      const g = it.tags[j];
+      if (g === t || g.indexOf(t) === 0 || t.indexOf(g) === 0) { hit = 3; break; }
+    }
+    if (!hit && (" " + it.norm + " ").indexOf(" " + t) >= 0) hit = 1;
+    s += hit;
+  }
+  return s;
+}
+function egyPickPhrases(text, ctxText, limit){
+  if (!EGY_DICT.ready) return [];
+  const tokens = egyTokens(text);
+  const ctxTokens = egyTokens(ctxText || "");
+  const all = [];
+  EGY_DICT.groups.forEach(g => g.items.forEach(it => {
+    if (it.heat > ui.heat) return;
+    all.push({ it: it, gid: g.id, s: egyScore(tokens, it) + egyScore(ctxTokens, it) * 0.5 });
+  }));
+  all.sort((a, b) => b.s - a.s);
+  const out = [], seen = {};
+  const add = x => { const k = egyNorm(x.it.p); if (seen[k] || out.length >= limit) return; seen[k] = 1; out.push(x); };
+  all.filter(x => x.s > 0).slice(0, 3).forEach(add);
+  let pool;
+  if (out.length) pool = all.filter(x => x.gid === out[0].gid);
+  else { pool = all.filter(x => x.gid === "daily"); if (!pool.length) pool = all; }
+  const start = pool.length ? (EGY_DICT.rot % pool.length) : 0;
+  for (let i = 0; i < pool.length && out.length < limit; i++) add(pool[(start + i) % pool.length]);
+  EGY_DICT.rot = (EGY_DICT.rot + 3) % 1009;
+  return out;
+}
+function egySystemPrompt(userText, ctxText){
+  if (!ui.egy) return null;
+  const picked = egyPickPhrases(userText || "", ctxText || "", 5);
+  if (!picked.length) return EGY_PROMPT;
+  const lines = picked.map(x => "- «" + x.it.p + "»" + (x.it.when ? ": " + x.it.when : "") + (x.it.ex ? " (مثال: " + x.it.ex + ")" : ""));
+  const HEAT_TXT = [
+    "مستوى الرد دلوقتي: عادي. خليك خفيف ومهذب، هزار بسيط لو الموقف بيسمح، وماتنزلش على الشخص نفسه.",
+    "مستوى الرد دلوقتي: تقيل شوية. مسموح بالتريقة والتقل الخفيف زي ما الأصحاب بيعملوا مع بعض، من غير شتيمة ولا إهانة حقيقية.",
+    "مستوى الرد دلوقتي: جامد. مسموح بالرد اللاذع والقوي بكلام الشارع زي الأصحاب المقرّبين، بس من غير شتيمة جنسية ولا إهانة للدين، ولو حسيت إن الشخص زعلان بجد ارجع لطيف."
+  ];
+  return EGY_PROMPT +
+    "\n\nعندك عبارات مصرية من الشارع، دي اللي تنفع للموضوع اللي بيتكلم فيه دلوقتي:\n" + lines.join("\n") +
+    "\n\n" + HEAT_TXT[ui.heat] +
+    "\nإزاي تستخدمها: استخدم عبارة واحدة منهم في ردك لو مناسبة للموقف (واتنين بالكتير لو الرد طويل). حطها جوه الكلام طبيعي كأنك مصري بيتكلم، وماتكتبهاش كقايمة وماتقولش إنك بتستخدم مثل أو حكمة. لو الموضوع جد أو حساس (صحة، فلوس، مشكلة كبيرة) سيبك من العبارات ورد واضح ومختصر. لو مفيش عبارة مناسبة، رد عادي من غير أي عبارة.";
+}
 const PRESETS = [
   { name:"OpenRouter", base:"https://openrouter.ai/api/v1", keys:"https://openrouter.ai/settings/keys", badge:"مجاني بحدود",
     hint:"سجّل دخول، اعمل مفتاح جديد (Create Key)، وانسخه فوق.",
@@ -460,7 +549,7 @@ const PRESETS = [
     notes:["بدّل ACCOUNT_ID برقم حسابك في Cloudflare.","سيرفر Cloudflare مابيبعتش سماح للمتصفح، فمحتاج بروكسي كمان."] }
 ];
 let db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
-const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:true, caps:[], egy:true, allowPaid:false, speakingId:null };
+const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:true, caps:[], egy:true, heat:0, allowPaid:false, speakingId:null };
 
 /* ---------- storage ---------- */
 let currentUser = null;
@@ -1137,12 +1226,29 @@ function setEgy(on){
   try { localStorage.setItem(EGY_KEY, on ? "1" : "0"); } catch (e) {}
   renderEgy();
 }
+function heatOn(){
+  try { const v = parseInt(localStorage.getItem(HEAT_KEY), 10); return (v === 1 || v === 2) ? v : 0; } catch (e) { return 0; }
+}
+function setHeat(n){
+  ui.heat = (n === 1 || n === 2) ? n : 0;
+  try { localStorage.setItem(HEAT_KEY, String(ui.heat)); } catch (e) {}
+  renderHeat();
+}
+function renderHeat(){
+  const b = $("#btn-heat");
+  if (!b) return;
+  b.hidden = !ui.egy;
+  b.classList.toggle("on", ui.heat > 0);
+  b.title = "مستوى الرد في الشخصية المصرية: " + HEAT_NAMES[ui.heat];
+  $("#heat-label").textContent = "الرد: " + HEAT_NAMES[ui.heat];
+}
 function renderEgy(){
   const b = $("#btn-egy");
   if (!b) return;
   b.classList.toggle("on", ui.egy);
   b.title = ui.egy ? "شغالة: كل الردود بالعامية المصرية" : "مقفولة";
   $("#egy-label").textContent = ui.egy ? "الشخصية المصرية: شغالة" : "الشخصية المصرية: مقفولة";
+  renderHeat();
 }
 const PAID_KEY = "mmrouter.allowpaid";
 function allowPaidOn(){
@@ -1394,7 +1500,8 @@ async function send(){
   ui.aborter = new AbortController();
   setBusy(true);
 
-  const baseMsgs = (ui.egy ? [{ role:"system", content: EGY_PROMPT }] : []).concat(apiMessages(conv.messages.slice(0, -1)));
+  const sysPrompt = egySystemPrompt(text, conv.messages.slice(-5, -1).filter(m => m.role === "user").map(m => m.text || "").join(" "));
+  const baseMsgs = (sysPrompt ? [{ role:"system", content: sysPrompt }] : []).concat(apiMessages(conv.messages.slice(0, -1)));
   const needImage = images.length > 0;
   const tried = [];
   const MAX_SWITCHES = 3;
@@ -1621,7 +1728,7 @@ function payloadFromLocal(){
   });
   const convs = db.conversations.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   const out = { v:1, providers: provs, conversations: convs, deleted: deleted,
-                settings: { egy: ui.egy, allowPaid: ui.allowPaid }, savedAt: Date.now() };
+                settings: { egy: ui.egy, allowPaid: ui.allowPaid, heat: ui.heat }, savedAt: Date.now() };
   // حد أقصى لحجم المستند: نسيب أحدث المحادثات بس
   let json = JSON.stringify(out);
   while (json.length > SYNC_MAX_BYTES && out.conversations.length > 1) {
@@ -1689,6 +1796,7 @@ function applyPayload(p){
     db.deleted = p.deleted || { convs:{}, providers:{} };
     if (p.settings) {
       if (typeof p.settings.egy === "boolean") { ui.egy = p.settings.egy; setEgy(ui.egy); }
+      if (typeof p.settings.heat === "number") { setHeat(p.settings.heat); }
       if (typeof p.settings.allowPaid === "boolean") { ui.allowPaid = p.settings.allowPaid; renderPaid(); }
     }
     if (!db.providers.find(x => x.id === db.activeProviderId)) db.activeProviderId = db.providers[0] ? db.providers[0].id : null;
@@ -2019,8 +2127,12 @@ function initAuth(){
 initTheme();
 renderPresets();
 ui.egy = egyOn();
+ui.heat = heatOn();
 renderEgy();
+renderHeat();
+loadEgyDict();
 $("#btn-egy").onclick = () => setEgy(!ui.egy);
+$("#btn-heat").onclick = () => setHeat((ui.heat + 1) % 3);
 ui.allowPaid = allowPaidOn();
 renderPaid();
 loadVoices();

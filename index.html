@@ -178,6 +178,8 @@ button{cursor:pointer;background:none;border:0}
 .mrow{display:flex;align-items:center;gap:10px;padding:11px 4px;border-bottom:1px solid var(--line);width:100%;text-align:start}
 .mrow .mid{flex:1;min-width:0;font-size:13.5px;direction:ltr;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mrow.sel .mid{font-weight:700;color:var(--accent)}
+.caps{display:inline-flex;gap:4px;flex:none;color:var(--muted);align-items:center}
+.caps svg{display:block}
 .badge{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);flex:none;white-space:nowrap}
 .badge.free{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
 .list-empty{color:var(--muted);font-size:14px;padding:16px 4px;text-align:center}
@@ -762,7 +764,15 @@ async function fetchModelsFor(p){
   if (!res.ok) throw new Error(explainHttp(res.status, await res.text()));
   const j = await res.json();
   const arr = Array.isArray(j) ? j : (j.data || j.models || []);
-  return arr.map(m => ({ id: m.id || m.name || m.model || String(m), pricing: m.pricing || null })).filter(m => m.id);
+  return arr.map(m => {
+    const out = { id: m.id || m.name || m.model || String(m), pricing: m.pricing || null };
+    const arch = m.architecture || {};
+    const mods = [];
+    const add = v => { if (typeof v === "string") { const t = v.toLowerCase(); if (mods.indexOf(t) < 0) mods.push(t); } };
+    [].concat(arch.input_modalities || [], arch.output_modalities || [], m.modalities || []).forEach(add);
+    if (mods.length) out.mods = mods;
+    return out;
+  }).filter(m => m.id);
 }
 async function doFetchModels(fromForm){
   const v = formValues();
@@ -815,6 +825,30 @@ function currentProviderForModel(){
   const c = activeConv();
   return (c && c.providerId ? providerById(c.providerId) : null) || activeProvider();
 }
+const CAP_ICONS = {
+  text: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.5 9.5 0 0 1-2.8-.4L4 21l1.4-4.2A8.2 8.2 0 0 1 3 11.5 8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>',
+  image: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 16l-4.6-4.6L7 20"/></svg>',
+  video: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M7 5v14M17 5v14M2.5 12h19"/></svg>',
+  audio: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>'
+};
+const CAP_LABEL = { text:"نصوص", image:"صور", video:"فيديو", audio:"صوت" };
+function capsEl(m){
+  const mods = Array.isArray(m.mods) ? m.mods : [];
+  const order = ["text", "image", "video", "audio"].filter(c => mods.indexOf(c) >= 0);
+  if (!order.length) return null;
+  const wrap = document.createElement("span");
+  wrap.className = "caps";
+  wrap.title = "بيتعامل مع: " + order.map(c => CAP_LABEL[c]).join("، ");
+  order.forEach(c => {
+    const i = document.createElement("span");
+    i.innerHTML = CAP_ICONS[c];
+    i.setAttribute("aria-label", CAP_LABEL[c]);
+    i.title = CAP_LABEL[c];
+    i.style.display = "inline-flex";
+    wrap.appendChild(i);
+  });
+  return wrap;
+}
 function isFreeModel(m){
   const pl = priceLabel(m);
   return !!(pl && pl.free);
@@ -853,6 +887,8 @@ function renderModels(){
     b.className = "mrow" + (chosen === m.id ? " sel" : "");
     const mid = document.createElement("span"); mid.className = "mid"; mid.textContent = m.id;
     b.appendChild(mid);
+    const caps = capsEl(m);
+    if (caps) b.appendChild(caps);
     const pl = priceLabel(m);
     if (pl) { const bd = document.createElement("span"); bd.className = "badge" + (pl.free ? " free" : ""); bd.textContent = pl.text; b.appendChild(bd); }
     else { const bd = document.createElement("span"); bd.className = "badge"; bd.textContent = "سعر غير معلن"; b.appendChild(bd); }

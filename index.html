@@ -591,7 +591,10 @@ const PRESETS = [
     notes:["سيرفر SambaNova مابيبعتش سماح للمتصفح (CORS)، فمحتاج بروكسي كمان."] },
   { name:"Cloudflare", base:"https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/v1", keys:"", badge:"يحتاج بروكسي",
     hint:"من لوحة Cloudflare: My Profile ← API Tokens، اعمل توكن بصلاحية Workers AI.",
-    notes:["بدّل ACCOUNT_ID برقم حسابك في Cloudflare.","سيرفر Cloudflare مابيبعتش سماح للمتصفح، فمحتاج بروكسي كمان."] }
+    notes:["بدّل ACCOUNT_ID برقم حسابك في Cloudflare.","سيرفر Cloudflare مابيبعتش سماح للمتصفح، فمحتاج بروكسي كمان."] },
+  { name:"أخرى", custom:true, base:"", keys:"", badge:"مخصص",
+    hint:"اكتب اسم المزوّد، وعنوان الـAPI بتاعه، والمفتاح. العنوان عادةً بينتهي بـ /v1، والتطبيق بيضيف /models و /chat/completions لوحده.",
+    notes:["بيشتغل مع أي مزوّد OpenAI-compatible.","لو «جلب الموديلات» مارجّعش حاجة، احفظ المزوّد وبعدها اكتب اسم الموديل بنفسك في شيت الموديلات."] }
 ];
 let db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
 const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:false, caps:[], egy:true, heat:0, near:1, allowPaid:false, speakingId:null };
@@ -932,6 +935,16 @@ function renderPresets(){
     b.textContent = pr.name;
     if (pr.badge) { const bd = document.createElement("span"); bd.className = "pbadge" + (pr.badge === "يحتاج بروكسي" ? " warn" : (pr.badge === "مدفوع" ? " paid" : "")); bd.textContent = pr.badge; b.appendChild(bd); }
     b.onclick = () => {
+      if (pr.custom) {
+        $("#f-name").value = "";
+        $("#f-base").value = "";
+        $("#f-key").value = "";
+        formStatus("", true);
+        showKeyHelp("");
+        updateDest();
+        $("#f-name").focus();
+        return;
+      }
       $("#f-base").value = pr.base;
       if (!$("#f-name").value.trim()) $("#f-name").value = pr.name;
       showKeyHelp(pr.base);
@@ -957,7 +970,8 @@ function openForm(id){
 }
 function showKeyHelp(base){
   const box = $("#key-help");
-  const pr = PRESETS.find(x => x.base === base);
+  const customPreset = PRESETS.filter(x => x.custom)[0];
+  const pr = PRESETS.find(x => x.base && x.base === base) || customPreset;
   if (!pr) { box.hidden = true; return; }
   box.hidden = false;
   $("#kh-name").textContent = pr.name;
@@ -1063,7 +1077,8 @@ async function doFetchModels(fromForm){
     }
   } catch (err) {
     const msg = (err && err.message && /\(\d{3}\)/.test(err.message)) ? err.message : explainNetwork(err, p);
-    if (fromForm) formStatus(msg, false); else appendError(msg);
+    if (fromForm) formStatus(msg + " — ممكن كمان تحفظ المزوّد وتكتب اسم الموديل بنفسك في شيت الموديلات.", false);
+    else appendError(msg);
   } finally { btn.disabled = false; btn.textContent = old; }
 }
 function saveProvider(){
@@ -2336,4 +2351,4 @@ initAuth();
 })();
 </script>
 </body>
-    </html>
+  </html>

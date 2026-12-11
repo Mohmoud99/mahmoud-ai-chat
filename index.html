@@ -241,6 +241,11 @@ button{cursor:pointer;background:none;border:0}
         <label for="f-base">عنوان الـ API</label>
         <input type="url" id="f-base" class="ltr" placeholder="https://openrouter.ai/api/v1" autocomplete="off" spellcheck="false">
         <div class="presets" id="presets"></div>
+        <div class="keyhelp" id="key-help" hidden>
+          <div class="kh-title">مفتاح <b id="kh-name"></b></div>
+          <a id="kh-link" href="#" target="_blank" rel="noopener">افتح صفحة المفاتيح ↗</a>
+          <div class="kh-note" id="kh-note"></div>
+        </div>
       </div>
       <div class="field">
         <label for="f-key">مفتاح الـ API</label>
@@ -301,15 +306,24 @@ button{cursor:pointer;background:none;border:0}
 const $ = (s, r) => (r || document).querySelector(s);
 const STORE_KEY = "mmrouter.v2";
 const PRESETS = [
-  { name:"OpenRouter", base:"https://openrouter.ai/api/v1" },
-  { name:"NVIDIA NIM", base:"https://integrate.api.nvidia.com/v1" },
-  { name:"Groq", base:"https://api.groq.com/openai/v1" },
-  { name:"OpenAI", base:"https://api.openai.com/v1" },
-  { name:"Mistral", base:"https://api.mistral.ai/v1" },
-  { name:"Together", base:"https://api.together.xyz/v1" },
-  { name:"DeepSeek", base:"https://api.deepseek.com/v1" },
-  { name:"Cerebras", base:"https://api.cerebras.ai/v1" },
-  { name:"Google Gemini", base:"https://generativelanguage.googleapis.com/v1beta/openai" }
+  { name:"OpenRouter", base:"https://openrouter.ai/api/v1", keys:"https://openrouter.ai/settings/keys",
+    hint:"سجّل دخول، وبعدين اعمل مفتاح جديد (Create Key) وانسخه وحطه فوق." },
+  { name:"NVIDIA NIM", base:"https://integrate.api.nvidia.com/v1", keys:"https://build.nvidia.com/settings/api-keys",
+    hint:"سجّل دخول بحساب NVIDIA، اعمل مفتاح من الصفحة دي وانسخه. سيرفر NVIDIA مش بيقبل الاتصال من المتصفح مباشرة، فهتحتاج تحط بروكسي فوق." },
+  { name:"Groq", base:"https://api.groq.com/openai/v1", keys:"https://console.groq.com/keys",
+    hint:"من Console، اعمل API Key جديد وانسخه وحطه فوق." },
+  { name:"OpenAI", base:"https://api.openai.com/v1", keys:"https://platform.openai.com/api-keys",
+    hint:"من صفحة المفاتيح، اعمل مفتاح جديد وانسخه. محتاج رصيد مدفوع في الحساب." },
+  { name:"Mistral", base:"https://api.mistral.ai/v1", keys:"https://console.mistral.ai/api-keys",
+    hint:"من API Keys في الكونسول، اعمل مفتاح جديد وانسخه." },
+  { name:"Together", base:"https://api.together.xyz/v1", keys:"https://api.together.ai/settings/api-keys",
+    hint:"من Settings ← API Keys، اعمل مفتاح جديد وانسخه." },
+  { name:"DeepSeek", base:"https://api.deepseek.com/v1", keys:"https://platform.deepseek.com/api_keys",
+    hint:"من API keys في المنصة، اعمل مفتاح جديد وانسخه." },
+  { name:"Cerebras", base:"https://api.cerebras.ai/v1", keys:"https://cloud.cerebras.ai/",
+    hint:"من لوحة Cerebras، افتح API Keys من القائمة الجانبية واعمل مفتاح." },
+  { name:"Google Gemini", base:"https://generativelanguage.googleapis.com/v1beta/openai", keys:"https://aistudio.google.com/apikey",
+    hint:"من Google AI Studio، اضغط Create API key وانسخ المفتاح." }
 ];
 let db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
 const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null };
@@ -588,7 +602,11 @@ function renderPresets(){
   const box = $("#presets"); box.innerHTML = "";
   PRESETS.forEach(pr => {
     const b = document.createElement("button"); b.type = "button"; b.className = "preset"; b.textContent = pr.name;
-    b.onclick = () => { $("#f-base").value = pr.base; if (!$("#f-name").value.trim()) $("#f-name").value = pr.name; };
+    b.onclick = () => {
+      $("#f-base").value = pr.base;
+      if (!$("#f-name").value.trim()) $("#f-name").value = pr.name;
+      showKeyHelp(pr.base);
+    };
     box.appendChild(b);
   });
 }
@@ -602,8 +620,18 @@ function openForm(id){
   $("#f-key").type = "password";
   $("#btn-eye").textContent = "إظهار";
   $("#f-proxy").value = p && p.proxy ? p.proxy : "";
+  showKeyHelp($("#f-base").value.trim());
   formStatus("", true);
   closeSheet("sheet-providers"); openSheet("sheet-form");
+}
+function showKeyHelp(base){
+  const box = $("#key-help");
+  const pr = PRESETS.find(x => x.base === base);
+  if (!pr || !pr.keys) { box.hidden = true; return; }
+  box.hidden = false;
+  $("#kh-name").textContent = pr.name;
+  $("#kh-link").href = pr.keys;
+  $("#kh-note").textContent = pr.hint || "";
 }
 function formValues(){
   return { name:$("#f-name").value.trim(), base:$("#f-base").value.trim(), key:$("#f-key").value.trim(), proxy:$("#f-proxy").value.trim() };

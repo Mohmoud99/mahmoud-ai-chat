@@ -687,6 +687,12 @@ function loadLocal(){
       if (legacy) { localStorage.setItem(dataKey(), legacy); raw = legacy; }
     }
     if (raw) applyData(JSON.parse(raw));
+    (db.conversations || []).forEach(function(c){
+      if (!c || !c.messages) return;
+      c.messages = c.messages.filter(function(m){
+        return !(m && m.role === "assistant" && !m.text && !(m.images && m.images.length));
+      });
+    });
   } catch (e) {}
 }
 function save(){
@@ -2533,4 +2539,4 @@ initAuth();
 })();
 </script>
 </body>
-        </html>
+    </html>

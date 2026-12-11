@@ -1980,9 +1980,11 @@ function initAuth(){
   }
   fbOnAuth(fbAuth, async (user) => {
     if (!user) { showAuth("in"); return; }
+    if (SYNC.key) { enterApp(); return; }            // دخلنا خلاص من شاشة الدخول
     const email = (user.email || "").toLowerCase();
     const sk = storedKey(email);
     if (!sk) {
+      if ($("#layout").style.display === "flex") return;   // التطبيق مفتوح، مفيش داعي نطلب الباسورد تاني
       $("#a-email").value = email;
       authMsg("اكتب الباسورد مرة واحدة على الجهاز ده عشان نقدر نفتح المفاتيح المشفّرة.");
       authMsg._keep = true;

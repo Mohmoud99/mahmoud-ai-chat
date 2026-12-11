@@ -567,14 +567,12 @@ function egyAlreadyUsed(phrase, used){
   return false;
 }
 function egyFreshPhrases(phrases, used, limit){
-  const fresh = phrases.filter(p => !egyAlreadyUsed(p.p || p, used));
-  const pool = fresh.length >= 2 ? fresh : phrases;
-  const rot = EGY_DICT.rot % Math.max(pool.length, 1);
-  const out = [];
-  for (let i = 0; i < pool.length && out.length < limit; i++){
-    out.push(pool[(rot + i) % pool.length]);
+  const arr = phrases.slice();
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
   }
-  return out;
+  return arr.slice(0, limit);
 }
 function egyRememberOpening(conv, text){
   if (!conv || !text) return;
@@ -603,16 +601,16 @@ function egyIntent(userText){
 }
 function egySystemPrompt(userText, ctxText){
   if (!ui.egy) return null;
-  const used = egyUsedList(activeConv());
-  let picked = egyPickPhrases(userText || "", ctxText || "", 4).filter(x => !egyAlreadyUsed(x.it.p, used));
+  let picked = egyPickPhrases(userText || "", ctxText || "", 5);
+  for (let i = picked.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const t = picked[i]; picked[i] = picked[j]; picked[j] = t;
+  }
   picked = picked.slice(0, 2);
   if (!picked.length) return EGY_PROMPT;
   const lines = picked.map(x => "- «" + x.it.p + "»" + (x.it.when ? ": " + x.it.when : "") + (x.it.ex ? " (مثال: " + x.it.ex + ")" : ""));
   const intent = egyIntent(userText || "");
-  const usedOpenings = egyUsedList(activeConv()).slice(-4);
-  const noRepeatTxt = usedOpenings.length
-    ? "\n\nمهم: السطور دي اتقالت قبل كده في نفس المحادثة، وممنوع تبدأ ردك بأي واحدة منها أو بحاجة قريبة منها: «" + usedOpenings.join("»، «") + "»."
-    : "";
+
   const openTxt = intent
     ? "\n\nاللي بيكلمك دلوقتي " + intent.name + ". ابدأ ردك بعبارة واحدة بس من دول: «" + intent.phrases.slice(0, 3).join("» أو «") + "». العبارة في سطر لوحدها، وبعدها سطر جديد فيه الجواب الكامل. العبارة كلها ماتعديش ١٠ كلمات، وماتجمعش أكتر من نداء واحد (يا صاحبي أو يا غالي أو يا معلم — واحد بس)، وماتزوّدش تحيات ولا بركات ولا تمنيات ورا بعضها."
     : "";
@@ -624,7 +622,7 @@ function egySystemPrompt(userText, ctxText){
   const phraseBlock = intent ? "" : ("\n\nعندك عبارات مصرية من الشارع، دي اللي تنفع للموضوع اللي بيتكلم فيه دلوقتي:\n" + lines.join("\n"));
   return EGY_PROMPT +
     phraseBlock +
-    openTxt + noRepeatTxt + "\n\n" + HEAT_TXT[ui.heat] + "\n" + NEAR_TXT[ui.near] +
+    openTxt + "\n\n" + HEAT_TXT[ui.heat] + "\n" + NEAR_TXT[ui.near] +
     "\nإزاي تستخدمها: عبارة واحدة بس في أول الرد، في سطر لوحدها، بحد أقصى ١٠ كلمات. بعدها سطر جديد فيه الجواب الكامل. ممنوع تجمع أكتر من نداء أو تحية أو دعوة في نفس الرد (زي «يا صاحبي» و«يا غالي» و«يا معلم» ورا بعض)، وممنوع تكرر العبارة أو تزوّد بركات وتمنيات. ماتكتبهاش كقايمة وماتقولش إنك بتستخدم مثل أو حكمة. لو الموضوع جد أو حساس (صحة، فلوس، مشكلة كبيرة) سيبك من العبارات ورد واضح ومختصر. لو مفيش عبارة مناسبة، رد عادي من غير أي عبارة.";
 }
 const PRESETS = [
@@ -1818,8 +1816,6 @@ async function send(){
   if (!finalErr) {
     if (ui.egy && bot.text) {
       bot.text = trimOpening(bot.text);
-      egyRememberOpening(conv, bot.text);
-      save();
     }
     if (!bot.text && !bot.reasoning) bot.text = "(رد فاضي)";
     conv.updatedAt = Date.now();
@@ -2450,4 +2446,4 @@ initAuth();
 })();
 </script>
 </body>
-      </html>
+    </html>

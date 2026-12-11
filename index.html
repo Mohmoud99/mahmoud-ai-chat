@@ -163,6 +163,11 @@ button{cursor:pointer;background:none;border:0}
 .pbadge{font-size:10.5px;padding:1px 7px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-weight:700;white-space:nowrap;flex:none}
 .pbadge.warn{background:var(--warn-soft);color:var(--warn)}
 .pbadge.paid{background:transparent;color:var(--muted);border:1px solid var(--line)}
+.dest{margin-top:8px;font-size:13px;background:var(--bg);border:1px dashed var(--line);border-radius:12px;padding:8px 12px;line-height:1.6}
+.dest b{direction:ltr;unicode-bidi:plaintext;font-weight:700}
+.dest .dn{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
+.secwarn{margin-top:14px;background:var(--warn-soft);color:var(--warn);border-radius:12px;padding:10px 12px;font-size:12.5px;line-height:1.7}
+.secwarn div+div{margin-top:6px}
 .status{margin-top:8px;font-size:13.5px}
 .status.ok{color:var(--accent)}
 .status.bad{color:var(--danger)}
@@ -229,7 +234,7 @@ button{cursor:pointer;background:none;border:0}
     </div>
     <button class="authbtn" id="a-submit">دخول</button>
     <div class="authmsg" id="a-msg"></div>
-    <div class="authnote">الحساب ده محفوظ في المتصفح ده لوحده. مفيش سيرفر بيستقبل بياناتك ومفيش رسالة تفعيل، وبتدخل على طول. يعني لو مسحت بيانات المتصفح أو فتحت جهاز تاني، الحساب والمحادثات مش هيكونوا موجودين. والباسورد بيتحفظ مشفّر، مش نص عادي.</div>
+    <div class="authnote">الحساب ده محفوظ في المتصفح ده لوحده. مفيش سيرفر بيستقبل بياناتك ومفيش رسالة تفعيل، وبتدخل على طول. يعني لو مسحت بيانات المتصفح أو فتحت جهاز تاني، الحساب والمحادثات مش هيكونوا موجودين. والباسورد بيتحفظ مشفّر، مش نص عادي. وكمان: الحساب ده مش حساب على سيرفر ومش بيحميك على جهاز مشترك.</div>
   </div>
 </div>
 <div class="layout" id="layout">
@@ -309,12 +314,17 @@ button{cursor:pointer;background:none;border:0}
           <input type="password" id="f-key" class="ltr" placeholder="sk-…" autocomplete="off" spellcheck="false">
           <button type="button" class="eye" id="btn-eye">إظهار</button>
         </div>
-        <div class="note">المفتاح بيتحفظ في متصفحك بس. أي حد يفتح التابلت ده يقدر يشوفه، فخد بالك.</div>
+        <div class="dest">المفتاح ده هيتبعت على: <b id="dest-host">—</b><span class="dn" id="dest-note"></span></div>
       </div>
       <div class="field">
         <label for="f-proxy">بروكسي (اختياري)</label>
         <input type="url" id="f-proxy" class="ltr" placeholder="https://my-proxy.example.workers.dev" autocomplete="off" spellcheck="false">
         <div class="note">بعض المزوّدين (زي NVIDIA) مابيسمحوش للمتصفح يبعتلهم مباشرة. لو عندك بروكسي بيمرر نفس المسارات، حطه هنا.</div>
+      </div>
+      <div class="secwarn" id="key-warn">
+        <div>• المفاتيح بتتحفظ في المتصفح ده بس، مش على أي سيرفر.</div>
+        <div>• الحساب ده مش حساب على سيرفر، ومش بيحميك على جهاز مشترك: أي حد يفتح التابلت ده ويعرف الباسورد يقدر يشوف مفاتيحك ومحادثاتك.</div>
+        <div>• أي حاجة تبعتها لمزوّد مجاني ممكن المزوّد يسجلها عنده، فماتبعتش أسرار ولا بيانات شخصية.</div>
       </div>
       <div class="status" id="form-status"></div>
     </div>
@@ -684,6 +694,7 @@ function renderPresets(){
       $("#f-base").value = pr.base;
       if (!$("#f-name").value.trim()) $("#f-name").value = pr.name;
       showKeyHelp(pr.base);
+      updateDest();
     };
     box.appendChild(b);
   });
@@ -699,6 +710,7 @@ function openForm(id){
   $("#btn-eye").textContent = "إظهار";
   $("#f-proxy").value = p && p.proxy ? p.proxy : "";
   showKeyHelp($("#f-base").value.trim());
+  updateDest();
   formStatus("", true);
   closeSheet("sheet-providers"); openSheet("sheet-form");
 }
@@ -720,6 +732,16 @@ function showKeyHelp(base){
     d.textContent = t;
     nl.appendChild(d);
   });
+}
+function updateDest(){
+  const base = ($("#f-base").value || "").trim();
+  const proxy = ($("#f-proxy").value || "").trim();
+  const target = proxy || base;
+  let host = "—";
+  if (target) { try { host = new URL(target).host || target; } catch (e) { host = target; } }
+  const h = $("#dest-host"), n = $("#dest-note");
+  if (h) h.textContent = host;
+  if (n) n.textContent = proxy ? "بيتبعت عن طريق البروكسي اللي إنت كاتبه فوق." : (base ? "مباشرة على سيرفر المزوّد." : "اكتب عنوان الـ API فوق.");
 }
 function formValues(){
   return { name:$("#f-name").value.trim(), base:$("#f-base").value.trim(), key:$("#f-key").value.trim(), proxy:$("#f-proxy").value.trim() };
@@ -1016,6 +1038,8 @@ $("#btn-save-provider").onclick = saveProvider;
 $("#btn-fetch-models").onclick = () => doFetchModels(true);
 $("#btn-refresh-models").onclick = () => doFetchModels(false);
 $("#model-search").oninput = renderModels;
+$("#f-base").addEventListener("input", updateDest);
+$("#f-proxy").addEventListener("input", updateDest);
 $("#btn-manual").onclick = () => {
   const p = currentProviderForModel();
   const v = $("#f-manual").value.trim();

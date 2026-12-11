@@ -1,12 +1,34 @@
-// Arabic text-to-speech relay: reply text in, MP3 audio out.
-// Stateless: nothing is stored, nothing is logged, no keys and no accounts involved.
-// Upstream is Google's public translate_tts voice (tl=ar); text is split into short
-// pieces because that endpoint refuses long queries, then the MP3s are joined.
+// Arabic text-to-speech relay: one reply in, MP3 audio out.
+// Stateless: no storage, no logging of text or tokens, no provider keys involved.
+// Signed-in only: the caller must present a Firebase ID token, verified with Google.
+// Upstream is Google's public translate_tts voice (tl=ar); long text is split because
+// that endpoint refuses long queries, then the MP3s are joined.
 
 const UPSTREAM = "https://translate.google.com/translate_tts";
+const LOOKUP = "https://identitytoolkit.googleapis.com/v1/accounts:lookup";
+// Public Firebase web key (ships in the client bundle anyway); env var wins if set.
+const FIREBASE_KEY = process.env.FIREBASE_API_KEY || "AIzaSyC6UIkyiy-E8BsVEkGpNZlFPWILgZyGezI";
 const MAX_CHARS = 1800;
 const CHUNK = 180;
 const MAX_CHUNKS = 12;
+const WINDOW_MS = 10 * 60 * 1000;
+const MAX_PER_WINDOW = 20;
+const hits = new Map();
+
+function rateOk(uid) {
+  const now = Date.now();
+  const list = (hits.get(uid) || []).filter(function (t) { return now - t < WINDOW_MS; });
+  if (list.length >= MAX_PER_WINDOW) { hits.set(uid, list); return false; }
+  list.push(now);
+  hits.set(uid, list);
+  if (hits.size > 500) {
+    hits.forEach(function (v, k) {
+      const live = v.filter(function (t) { return now - t < WINDOW_MS; });
+      if (!live.length) hits.delete(k); else hits.set(k, live);
+    });
+  }
+  return true;
+}
 
 function chunkText(text) {
   const clean = String(text).replace(/\s+/g, " ").trim();
@@ -25,30 +47,56 @@ function chunkText(text) {
   return out.filter(function (s) { return s.trim().length > 0; });
 }
 
+async function verifyToken(req) {
+  const raw = String(req.headers["authorization"] || "");
+  const m = raw.match(/^Bearer\s+(.+)$/i);
+  if (!m) return null;
+  try {
+    const r = await fetch(LOOKUP + "?key=" + encodeURIComponent(FIREBASE_KEY), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ idToken: m[1] })
+    });
+    if (!r.ok) return null;
+    const j = await r.json();
+    const u = j && j.users && j.users[0];
+    return u && u.localId ? u.localId : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
   res.setHeader("X-Robots-Tag", "noindex");
 
   if (req.method === "OPTIONS") {
-    res.setHeader("Allow", "POST, GET, OPTIONS");
+    res.setHeader("Allow", "POST, OPTIONS");
     res.statusCode = 204;
     return res.end();
+  }
+  if (req.method !== "POST") {
+    res.statusCode = 405;
+    res.setHeader("Allow", "POST, OPTIONS");
+    return res.end("method not allowed");
+  }
+
+  const uid = await verifyToken(req);
+  if (!uid) {
+    res.statusCode = 401;
+    return res.end("sign in first");
+  }
+  if (!rateOk(uid)) {
+    res.statusCode = 429;
+    res.setHeader("Retry-After", "600");
+    return res.end("too many requests");
   }
 
   let text = "";
   try {
-    if (req.method === "POST") {
-      let body = req.body;
-      if (typeof body === "string") body = JSON.parse(body || "{}");
-      text = (body && body.text) || "";
-    } else if (req.method === "GET") {
-      const u = new URL(req.url, "http://local");
-      text = u.searchParams.get("text") || "";
-    } else {
-      res.statusCode = 405;
-      res.setHeader("Allow", "POST, GET, OPTIONS");
-      return res.end("method not allowed");
-    }
+    let body = req.body;
+    if (typeof body === "string") body = JSON.parse(body || "{}");
+    text = (body && body.text) || "";
   } catch (e) {
     res.statusCode = 400;
     return res.end("bad request");

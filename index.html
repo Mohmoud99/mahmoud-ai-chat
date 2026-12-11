@@ -1706,21 +1706,57 @@ function refreshSpeakBtns(){
     b.title = on ? "وقّف" : "اسمع";
   });
 }
+const AUDIO = { el:null, urls:new Map() };
 function stopSpeech(){
   try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
+  if (AUDIO.el) { try { AUDIO.el.pause(); AUDIO.el.currentTime = 0; } catch (e) {} }
   ui.speakingId = null;
   refreshSpeakBtns();
 }
+function playReplyAudio(url, m){
+  const el = new Audio(url);
+  el.preload = "auto";
+  AUDIO.el = el;
+  el.onended = () => { if (ui.speakingId === m.id) { ui.speakingId = null; refreshSpeakBtns(); } };
+  el.onerror = () => { if (ui.speakingId === m.id) { ui.speakingId = null; refreshSpeakBtns(); } };
+  const pr = el.play();
+  if (pr && pr.catch) pr.catch(() => { if (ui.speakingId === m.id) { ui.speakingId = null; refreshSpeakBtns(); } });
+}
 function speakMessage(m){
-  if (!voiceSupported()) { toast("المتصفح ده مابيدعمش القراءة الصوتية."); return; }
   if (ui.speakingId === m.id) { stopSpeech(); return; }
   stopSpeech();
+  const text = (m.text || "").trim();
+  if (!text) return;
+  ui.speakingId = m.id;
+  refreshSpeakBtns();
+  const cached = AUDIO.urls.get(m.id);
+  if (cached) { playReplyAudio(cached, m); return; }
+  fetch("/api/tts", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: text.slice(0, 1800) })
+  })
+    .then(r => { if (!r.ok) throw new Error("tts " + r.status); return r.blob(); })
+    .then(blob => {
+      if (!blob || !blob.size) throw new Error("empty audio");
+      const url = URL.createObjectURL(blob);
+      AUDIO.urls.set(m.id, url);
+      if (ui.speakingId !== m.id) return;
+      playReplyAudio(url, m);
+    })
+    .catch(() => {
+      if (ui.speakingId === m.id) { ui.speakingId = null; refreshSpeakBtns(); }
+      speakOnDevice(m);
+    });
+}
+function speakOnDevice(m){
+  if (!voiceSupported()) { toast("الصوت مش شغال على الجهاز ده، ومش قادر أجيبه من السيرفر دلوقتي."); return; }
   const text = (m.text || "").trim();
   if (!text) return;
   loadVoices();
   const v = arabicVoice();
   if (!v) {
-    toast("مفيش صوت عربي على الجهاز ده، فمش هقرا الرد بصوت غلط. تقدر تضيف صوت عربي من إعدادات الجهاز.");
+    toast("مش قادر أجيب الصوت من السيرفر دلوقتي، والجهاز مفيهوش صوت عربي.");
     return;
   }
   const u = new SpeechSynthesisUtterance(text);
@@ -2545,4 +2581,4 @@ initAuth();
 })();
 </script>
 </body>
-    </html>
+      </html>

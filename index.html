@@ -1391,11 +1391,17 @@ function pickAuto(text, hasImage){
   const t = text || "";
   const long = t.length > 400 || /```|(^|\s)(اشرح|قارن|حلل|فسر|اكتب كود|برمج|خطة|لخص)(\s|$)/.test(t);
   if (long) {
-    const priced = textish.filter(c => c.pricing && (parseFloat(c.pricing.completion) || 0) > 0);
-    if (priced.length) {
-      priced.sort((a, b) => (parseFloat(b.pricing.completion) || 0) - (parseFloat(a.pricing.completion) || 0));
-      return priced[0];
+    if (ui.allowPaid) {
+      const priced = textish.filter(c => c.pricing && (parseFloat(c.pricing.completion) || 0) > 0);
+      if (priced.length) {
+        priced.sort((a, b) => (parseFloat(b.pricing.completion) || 0) - (parseFloat(a.pricing.completion) || 0));
+        return priced[0];
+      }
     }
+    const freeBig = textish.filter(c => c.free && !FAST_HINTS.test(c.id));
+    if (freeBig.length) return freeBig[0];
+    const freeAny = textish.filter(c => c.free);
+    if (freeAny.length) return freeAny[0];
     return (textish[0] || cands[0]);
   }
   const freeText = textish.filter(c => c.free);

@@ -644,6 +644,35 @@ function endpoints(base){
   if (/\/models$/.test(b)) return { chat:b.replace(/\/models$/, "/chat/completions"), models:b };
   return { chat:b + "/chat/completions", models:b + "/models" };
 }
+const RELAY_PATH = "/api/proxy";
+function relayAvailable(){
+  return location.protocol === "https:" && !/^(localhost|127\.|0\.0\.0\.0)$/.test(location.hostname);
+}
+async function relayFetch(url, opts){
+  const o = opts || {};
+  const body = typeof o.body === "string" ? o.body : (o.body ? JSON.stringify(o.body) : undefined);
+  const r = await fetch(RELAY_PATH, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ url: String(url), method: o.method || "POST", headers: o.headers || {}, body: body })
+  });
+  if (r.status === 404 || r.status === 405) throw new Error("relay-missing");
+  return r;
+}
+async function apiFetch(url, opts, p){
+  if (p && p.proxy) return fetch(url, opts);
+  try {
+    return await fetch(url, opts);
+  } catch (e) {
+    if (!relayAvailable()) throw e;
+    try {
+      return await relayFetch(url, opts);
+    } catch (e2) {
+      if (e2 && e2.message === "relay-missing") throw e;
+      throw e;
+    }
+  }
+}
 function headersFor(p){
   const h = { "Content-Type":"application/json", "Accept":"application/json" };
   if (p.key) h["Authorization"] = "Bearer " + p.key.trim();
@@ -673,8 +702,10 @@ function explainHttp(status, body){
 function explainNetwork(err, p){
   const msg = (err && err.message) || String(err);
   if (/abort/i.test(msg)) return "تم الإيقاف.";
-  return "المتصفح مامنعش الطلب يوصل للمزوّد.\nغالبًا المزوّد ده مابيسمحش بالاتصال من المتصفح (CORS).\n" +
-    "الحل: حط رابط بروكسي في إعدادات المزوّد «" + (p ? p.name : "") + "» بيمرر نفس المسارات.\n(تفاصيل: " + msg + ")";
+  return "الطلب ماقدرش يوصل للمزوّد «" + (p ? p.name : "") + "».\n" +
+    "التطبيق جرّب يبعته من المتصفح، وبعدها جرّب يمرره من سيرفر التطبيق نفسه، والاتنين فشلوا.\n" +
+    "غالبًا المزوّد واقف أو العنوان غلط، أو سيرفر التطبيق مامرقّمش (نسخة قديمة من الموقع).\n" +
+    "لو المشكلة استمرت: تقدر تحط رابط بروكسي خاص بيك في إعدادات المزوّد كحل متقدم.\n(تفاصيل: " + msg + ")";
 }
 
 /* ---------- conversations ---------- */
@@ -1037,7 +1068,7 @@ function modelKind(m){
 }
 async function fetchModelsFor(p){
   const ep = endpoints(p.proxy || p.base);
-  const res = await fetch(ep.models, { headers: headersFor(p) });
+  const res = await apiFetch(ep.models, { method:"GET", headers: headersFor(p) }, p);
   if (!res.ok) throw new Error(explainHttp(res.status, await res.text()));
   const j = await res.json();
   const arr = Array.isArray(j) ? j : (j.data || j.models || []);
@@ -1485,11 +1516,11 @@ function quotaStop(p, model, tried){
 }
 async function sendOnce(p, model, messages, bot, botElNow, box, noStream){
   const ep = endpoints(p.proxy || p.base);
-  const res = await fetch(ep.chat, {
+  const res = await apiFetch(ep.chat, {
     method:"POST", headers: headersFor(p),
     body: JSON.stringify({ model: model, messages: messages, stream: !noStream }),
     signal: ui.aborter.signal
-  });
+  }, p);
   if (!res.ok) {
     const raw = await res.text();
     const e = new Error(explainHttp(res.status, raw));

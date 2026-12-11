@@ -177,6 +177,11 @@ button{cursor:pointer;background:none;border:0}
 .egytoggle.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:700}
 .egytoggle .dot{width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.5}
 .egytoggle.on .dot{opacity:1}
+.typing{display:inline-flex;align-items:center;gap:5px;padding:4px 0}
+.typing i{display:block;width:7px;height:7px;border-radius:50%;background:var(--muted);opacity:.4;animation:tdot 1.25s infinite ease-in-out}
+.typing i:nth-child(2){animation-delay:.16s}
+.typing i:nth-child(3){animation-delay:.32s}
+@keyframes tdot{0%,70%,100%{opacity:.35;transform:translateY(0) scale(1)}35%{opacity:1;transform:translateY(-3px) scale(1.12)}}
 .mmeta{margin-top:6px;font-size:11px;color:var(--muted)}
 .mmeta bdi{direction:ltr;unicode-bidi:plaintext}
 .mact{margin-top:8px;display:flex;gap:8px;align-items:center}
@@ -659,7 +664,7 @@ const PRESETS = [
     notes:["بيشتغل مع أي مزوّد OpenAI-compatible.","لو «جلب الموديلات» مارجّعش حاجة، احفظ المزوّد وبعدها اكتب اسم الموديل بنفسك في شيت الموديلات."] }
 ];
 let db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
-const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:false, caps:[], egy:true, heat:0, near:1, allowPaid:false, speakingId:null };
+const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:false, caps:[], egy:true, heat:0, near:1, allowPaid:false, speakingId:null, typingId:null };
 
 /* ---------- storage ---------- */
 let currentUser = null;
@@ -897,6 +902,11 @@ function welcome(){
   d.appendChild(sug);
   return d;
 }
+const TYPING_HTML = '<span class="typing"><i></i><i></i><i></i></span>';
+function showTyping(el){
+  if (!el) return;
+  el.innerHTML = TYPING_HTML;
+}
 function messageEl(m){
   const el = document.createElement("div");
   el.className = "msg " + (m.role === "user" ? "user" : "ai");
@@ -917,7 +927,9 @@ function messageEl(m){
     const b = document.createElement("div"); b.className = "bubble"; b.textContent = m.text || "";
     el.appendChild(b);
   } else {
-    const t = document.createElement("div"); t.className = "txt"; t.textContent = m.text || "";
+    const t = document.createElement("div"); t.className = "txt";
+    if (!m.text && ui.typingId === m.id) t.innerHTML = TYPING_HTML;
+    else t.textContent = m.text || "";
     el.appendChild(t);
     if (m.switches && m.switches.length) {
       m.switches.forEach(sw => {
@@ -1599,6 +1611,7 @@ async function sendOnce(p, model, messages, bot, botElNow, box, noStream){
     const j = await res.json();
     const msg = (j.choices && j.choices[0] && (j.choices[0].message || j.choices[0].delta)) || {};
     bot.text = msg.content || "";
+    ui.typingId = null;
     const be = botElNow();
     if (be) be.textContent = bot.text;
     return;
@@ -1624,6 +1637,7 @@ async function sendOnce(p, model, messages, bot, botElNow, box, noStream){
       if (d.reasoning) reasoning += d.reasoning;
       if (d.content) {
         bot.text += d.content;
+        ui.typingId = null;
         let be = botElNow();
         if (be) be.textContent = bot.text;
         box.scrollTop = box.scrollHeight;
@@ -1777,8 +1791,9 @@ async function send(){
     bot.usedModel = model;
     bot.usedProvider = p.name;
     bot.text = ""; bot.reasoning = "";
+    ui.typingId = bot.id;
     const be0 = botElNow();
-    if (be0) be0.textContent = "";
+    showTyping(be0);
     try {
       await sendOnce(p, model, baseMsgs, bot, botElNow, box, noStream);
       break;
@@ -1825,6 +1840,7 @@ async function send(){
     else { conv.messages.pop(); save(); renderAll(); }
     appendError(finalErr);
   }
+  ui.typingId = null;
   ui.aborter = null;
   setBusy(false);
 }
@@ -2446,4 +2462,4 @@ initAuth();
 })();
 </script>
 </body>
-    </html>
+  </html>

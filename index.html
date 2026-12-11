@@ -171,6 +171,9 @@ button{cursor:pointer;background:none;border:0}
 .status{margin-top:8px;font-size:13.5px}
 .status.ok{color:var(--accent)}
 .status.bad{color:var(--danger)}
+.mfilter{display:flex;gap:6px;margin-bottom:10px}
+.mfilter button{flex:1;height:38px;border-radius:11px;border:1px solid var(--line);background:var(--bg);font-size:13px;font-weight:600;color:var(--muted)}
+.mfilter button.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .search{width:100%;height:44px;border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:0 12px;margin-bottom:10px;outline:none}
 .mrow{display:flex;align-items:center;gap:10px;padding:11px 4px;border-bottom:1px solid var(--line);width:100%;text-align:start}
 .mrow .mid{flex:1;min-width:0;font-size:13.5px;direction:ltr;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -339,6 +342,10 @@ button{cursor:pointer;background:none;border:0}
   <div class="panel">
     <div class="panel-head"><h3>الموديلات</h3><button class="iconbtn" data-close>✕</button></div>
     <div class="panel-body">
+      <div class="mfilter">
+        <button id="mf-free" class="on">المجاني فقط</button>
+        <button id="mf-all">كل الموديلات</button>
+      </div>
       <input class="search" id="model-search" placeholder="دوّر باسم الموديل…" autocomplete="off">
       <div id="mlist"></div>
       <div class="field" style="margin-top:14px">
@@ -402,7 +409,7 @@ const PRESETS = [
     notes:["بدّل ACCOUNT_ID برقم حسابك في Cloudflare.","سيرفر Cloudflare مابيبعتش سماح للمتصفح، فمحتاج بروكسي كمان."] }
 ];
 let db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
-const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null };
+const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:true };
 
 /* ---------- storage ---------- */
 let currentUser = null;
@@ -808,16 +815,36 @@ function currentProviderForModel(){
   const c = activeConv();
   return (c && c.providerId ? providerById(c.providerId) : null) || activeProvider();
 }
+function isFreeModel(m){
+  const pl = priceLabel(m);
+  return !!(pl && pl.free);
+}
 function renderModels(){
   const p = currentProviderForModel();
   const box = $("#mlist"); box.innerHTML = "";
   if (!p) { box.innerHTML = '<div class="list-empty">اختار مزوّد الأول.</div>'; return; }
+  const all = p.models || [];
+  const free = all.filter(isFreeModel);
+  const priced = all.filter(m => m.pricing);
+  const unpriced = all.length - priced.length;
+  const btnFree = $("#mf-free"), btnAll = $("#mf-all");
+  if (btnFree) btnFree.textContent = "المجاني فقط (" + free.length + ")";
+  if (btnAll) btnAll.textContent = "كل الموديلات (" + all.length + ")";
+  if (btnFree) btnFree.classList.toggle("on", ui.freeOnly);
+  if (btnAll) btnAll.classList.toggle("on", !ui.freeOnly);
+  const pool = ui.freeOnly ? free : all;
   const q = ($("#model-search").value || "").toLowerCase().trim();
   const c = activeConv();
   const chosen = (c && c.providerId === p.id ? c.model : null) || p.model;
-  const list = (p.models || []).filter(m => !q || m.id.toLowerCase().includes(q));
+  const list = pool.filter(m => !q || m.id.toLowerCase().includes(q));
   if (!list.length) {
-    box.innerHTML = '<div class="list-empty">' + ((p.models || []).length ? "مفيش نتيجة للبحث." : "مفيش موديلات محفوظة. اضغط «تحديث القائمة» أو اكتب الاسم تحت.") + '</div>';
+    let msg;
+    if (!all.length) msg = "مفيش موديلات محفوظة. اضغط «تحديث القائمة» أو اكتب الاسم تحت.";
+    else if (q) msg = "مفيش نتيجة للبحث.";
+    else if (!priced.length) msg = "المزوّد ده مابيبعتش سعر للموديلات، فمش بقدر أحدد المجاني منها. اضغط «كل الموديلات» تشوفهم كلهم.";
+    else if (!free.length) msg = "مفيش موديلات مجانية عند المزوّد ده دلوقتي. اضغط «كل الموديلات».";
+    else msg = "مفيش نتيجة.";
+    box.innerHTML = '<div class="list-empty">' + msg + '</div>';
     return;
   }
   const frag = document.createDocumentFragment();
@@ -828,6 +855,7 @@ function renderModels(){
     b.appendChild(mid);
     const pl = priceLabel(m);
     if (pl) { const bd = document.createElement("span"); bd.className = "badge" + (pl.free ? " free" : ""); bd.textContent = pl.text; b.appendChild(bd); }
+    else { const bd = document.createElement("span"); bd.className = "badge"; bd.textContent = "سعر غير معلن"; b.appendChild(bd); }
     b.onclick = () => {
       p.model = m.id;
       const c2 = activeConv();
@@ -1038,6 +1066,8 @@ $("#btn-save-provider").onclick = saveProvider;
 $("#btn-fetch-models").onclick = () => doFetchModels(true);
 $("#btn-refresh-models").onclick = () => doFetchModels(false);
 $("#model-search").oninput = renderModels;
+$("#mf-free").onclick = () => { ui.freeOnly = true; renderModels(); };
+$("#mf-all").onclick = () => { ui.freeOnly = false; renderModels(); };
 $("#f-base").addEventListener("input", updateDest);
 $("#f-proxy").addEventListener("input", updateDest);
 $("#btn-manual").onclick = () => {

@@ -224,6 +224,11 @@ button{cursor:pointer;background:none;border:0}
 .accrow{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;font-size:12.5px;color:var(--muted)}
 .accrow .em{flex:1;min-width:0;direction:ltr;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .accrow button{color:var(--danger);font-size:12.5px;font-weight:600;padding:4px 8px;border-radius:8px}
+.syncrow{display:flex;align-items:center;gap:8px;padding:0 10px 8px;font-size:12px;color:var(--muted)}
+.syncrow #sync-status{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.syncrow button{color:var(--accent);font-size:12px;font-weight:600;padding:4px 8px;border-radius:8px;background:var(--accent-soft)}
+.syncrow.ok #sync-status{color:var(--accent)}
+.syncrow.err #sync-status{color:var(--danger)}
 .toast{position:fixed;inset-inline:0;bottom:calc(20px + env(safe-area-inset-bottom));margin:0 auto;width:fit-content;max-width:90%;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-size:13.5px;z-index:60;opacity:0;pointer-events:none;transition:opacity .2s}
 .toast.show{opacity:1}
 /* drawer */
@@ -263,7 +268,7 @@ button{cursor:pointer;background:none;border:0}
     </div>
     <button class="authbtn" id="a-submit">دخول</button>
     <div class="authmsg" id="a-msg"></div>
-    <div class="authnote">الحساب ده محفوظ في المتصفح ده لوحده. مفيش سيرفر بيستقبل بياناتك ومفيش رسالة تفعيل، وبتدخل على طول. يعني لو مسحت بيانات المتصفح أو فتحت جهاز تاني، الحساب والمحادثات مش هيكونوا موجودين. والباسورد بيتحفظ مشفّر، مش نص عادي. وكمان: الحساب ده مش حساب على سيرفر ومش بيحميك على جهاز مشترك.</div>
+    <div class="authnote">الحساب بقى على السيرفر، فبتدخل بيه من أي جهاز (الموبايل أو التابلت) وتلاقي مزوّدينك وموديلاتك ومحادثاتك زي ما سيبتهم. المفاتيح بتتشفّر على جهازك بالباسورد قبل ما تطلع، فالسيرفر مش شايفها. خلي بالك: الباسورد هو مفتاح التشفير، فلو غيّرته أو نسيته، المفاتيح المحفوظة القديمة مش هتفتح.</div>
   </div>
 </div>
 <div class="layout" id="layout">
@@ -274,6 +279,7 @@ button{cursor:pointer;background:none;border:0}
     <div class="sb-foot">
       <button class="sb-btn" id="btn-providers"><span>⚙</span><span>المزوّدون<span class="sub" id="prov-count"></span></span></button>
       <div class="accrow"><span class="em" id="acc-email"></span><button id="btn-signout">خروج</button></div>
+      <div class="syncrow"><span id="sync-status">مش متزامن</span><button id="btn-sync">مزامنة دلوقتي</button></div>
     </div>
   </aside>
   <div class="scrim" id="scrim"></div>
@@ -316,6 +322,10 @@ button{cursor:pointer;background:none;border:0}
       <div class="paidrow">
         <button class="egytoggle" id="btn-paid"><span class="dot"></span><span id="paid-label">التبديل للمدفوع: مقفول</span></button>
         <div class="paidnote">لما الحصة المجانية تخلص، التطبيق بيبدّل لموديل مجاني تاني لوحده. لو فعّلت ده، ممكن يكمّل على موديل مدفوع لما المجاني كله يخلص.</div>
+      </div>
+      <div class="paidrow">
+        <button class="egytoggle" id="btn-keyslocal"><span class="dot"></span><span id="keyslocal-label">المفاتيح تفضل على الجهاز ده بس: مقفول</span></button>
+        <div class="paidnote">لما يكون مقفول: المفاتيح بتتشفّر بالباسورد بتاعك وبتتزامن مع حسابك، فبتلاقيها على أي جهاز. لما تشغّله: المفاتيح مش بتطلع من الجهاز ده خالص، والمزوّدين والمحادثات بس اللي بيتزامنوا، وبتحتاج تحط المفتاح على كل جهاز.</div>
       </div>
       <div class="plist" id="plist"></div></div>
     <div class="panel-foot">
@@ -405,7 +415,13 @@ button{cursor:pointer;background:none;border:0}
 
 <div class="toast" id="toast"></div>
 
-<script>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+import { getAuth, onAuthStateChanged as fbOnAuth, signInWithEmailAndPassword as fbSignIn,
+         createUserWithEmailAndPassword as fbCreateUser, signOut as fbSignOut }
+  from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, runTransaction, onSnapshot }
+  from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 (function(){
 "use strict";
 const $ = (s, r) => (r || document).querySelector(s);
@@ -454,9 +470,10 @@ function applyData(d){
   db.conversations = Array.isArray(d.conversations) ? d.conversations : [];
   db.activeConvId = d.activeConvId || null;
   db.activeProviderId = d.activeProviderId || (db.providers[0] ? db.providers[0].id : null);
+  db.deleted = (d.deleted && typeof d.deleted === "object") ? d.deleted : { convs:{}, providers:{} };
 }
-function load(){
-  db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
+function loadLocal(){
+  db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null, deleted: { convs:{}, providers:{} } };
   if (!currentUser) return;
   try {
     let raw = localStorage.getItem(dataKey());
@@ -472,6 +489,7 @@ function save(){
   if (!currentUser) return;
   try { localStorage.setItem(dataKey(), JSON.stringify(db)); }
   catch (e) { toast("مش قادر أحفظ في المتصفح: " + e.message); }
+  try { queuePush(); } catch (e) {}
 }
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const providerById = id => db.providers.find(p => p.id === id) || null;
@@ -541,6 +559,9 @@ function deleteConversation(id){
   if (!c) return;
   if (!confirm("تحذف المحادثة دي؟")) return;
   db.conversations = db.conversations.filter(x => x.id !== id);
+  db.deleted = db.deleted || { convs:{}, providers:{} };
+  db.deleted.convs = db.deleted.convs || {};
+  db.deleted.convs[id] = Date.now();
   if (db.activeConvId === id) db.activeConvId = db.conversations[0] ? db.conversations[0].id : null;
   save(); renderAll();
 }
@@ -742,6 +763,11 @@ function renderProviders(){
     const sub = document.createElement("div"); sub.className = "sub";
     sub.textContent = (p.model ? p.model + " · " : "") + (p.base || "");
     meta.appendChild(nm); meta.appendChild(sub);
+    if (p.key === undefined) {
+      const kw = document.createElement("div"); kw.className = "sub"; kw.style.color = "var(--warn)";
+      kw.textContent = "المفتاح مش على الجهاز ده — «تعديل» وحطّه";
+      meta.appendChild(kw);
+    }
     const use = document.createElement("button"); use.className = "mini";
     use.textContent = p.id === db.activeProviderId ? "الحالي" : "استخدام";
     use.onclick = () => {
@@ -753,8 +779,11 @@ function renderProviders(){
     edit.onclick = () => openForm(p.id);
     const del = document.createElement("button"); del.className = "mini danger"; del.textContent = "حذف";
     del.onclick = () => {
-      if (!confirm("تحذف «" + p.name + "» ومفتاحه من المتصفح؟")) return;
+      if (!confirm("تحذف «" + p.name + "» ومفتاحه من كل أجهزتك؟")) return;
       db.providers = db.providers.filter(x => x.id !== p.id);
+      db.deleted = db.deleted || { convs:{}, providers:{} };
+      db.deleted.providers = db.deleted.providers || {};
+      db.deleted.providers[p.id] = Date.now();
       if (db.activeProviderId === p.id) db.activeProviderId = db.providers[0] ? db.providers[0].id : null;
       save(); renderProviders(); renderTop(); renderSidebar();
     };
@@ -876,8 +905,9 @@ function saveProvider(){
     p = providerById(ui.editingId);
     p.name = v.name; p.base = v.base; p.key = v.key; p.proxy = v.proxy;
     if (ui.fetched) p.models = ui.fetched;
+    p.updatedAt = Date.now();
   } else {
-    p = { id: uid("p"), name: v.name, base: v.base, key: v.key, proxy: v.proxy, model: null, models: ui.fetched || [] };
+    p = { id: uid("p"), name: v.name, base: v.base, key: v.key, proxy: v.proxy, model: null, models: ui.fetched || [], updatedAt: Date.now() };
     db.providers.push(p);
     db.activeProviderId = p.id;
   }
@@ -1004,7 +1034,7 @@ function renderModels(){
     if (pl) { const bd = document.createElement("span"); bd.className = "badge" + (pl.free ? " free" : ""); bd.textContent = pl.text; b.appendChild(bd); }
     else { const bd = document.createElement("span"); bd.className = "badge"; bd.textContent = "سعر غير معلن"; b.appendChild(bd); }
     b.onclick = () => {
-      p.model = m.id;
+      p.model = m.id; p.updatedAt = Date.now();
       const c2 = activeConv();
       if (c2) { c2.providerId = p.id; c2.model = m.id; }
       save(); renderTop(); closeSheet("sheet-models");
@@ -1128,6 +1158,11 @@ function renderPaid(){
   if (!b) return;
   b.classList.toggle("on", !!ui.allowPaid);
   $("#paid-label").textContent = ui.allowPaid ? "التبديل للمدفوع: مفتوح" : "التبديل للمدفوع: مقفول";
+}
+function renderKeysLocal(){
+  const b = $("#btn-keyslocal"), l = $("#keyslocal-label");
+  if (b) b.classList.toggle("on", !!SYNC.keysLocal);
+  if (l) l.textContent = "المفاتيح تفضل على الجهاز ده بس: " + (SYNC.keysLocal ? "مفعّل" : "مقفول");
 }
 function allCandidates(){
   const out = [];
@@ -1445,13 +1480,17 @@ $("#btn-manual").onclick = () => {
   if (!v) { toast("اكتب اسم الموديل"); return; }
   p.models = p.models || [];
   if (!p.models.some(m => m.id === v)) p.models.unshift({ id:v });
-  p.model = v;
+  p.model = v; p.updatedAt = Date.now();
   const c = activeConv(); if (c) { c.providerId = p.id; c.model = v; }
   save(); renderTop(); $("#f-manual").value = ""; closeSheet("sheet-models");
 };
 $("#btn-wipe").onclick = () => {
   if (!confirm("هيمسح كل المزوّدين والمفاتيح والمحادثات من المتصفح ده. متأكد؟")) return;
-  db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
+  const now = Date.now();
+  const dead = { convs:{}, providers:{} };
+  db.providers.forEach(x => { dead.providers[x.id] = now; });
+  db.conversations.forEach(x => { dead.convs[x.id] = now; });
+  db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null, deleted: dead };
   save(); renderAll(); closeSheet("sheet-providers");
 };
 $("#btn-image").onclick = () => $("#file").click();
@@ -1515,26 +1554,262 @@ function initTheme(){
   }
 }
 
-/* ---------- accounts (this browser only) ---------- */
-const AUTH_KEY = "mmrouter.auth.v1";
-let authMode = "in";
-function readAuth(){
-  try { const a = JSON.parse(localStorage.getItem(AUTH_KEY)); if (a && a.users) return a; } catch (e) {}
-  return { users: {}, current: null };
-}
-function writeAuth(a){
-  try { localStorage.setItem(AUTH_KEY, JSON.stringify(a)); }
-  catch (e) { authMsg("مش قادر أحفظ في المتصفح: " + e.message); }
-}
+/* ---------- حساب حقيقي على Firebase + مزامنة ---------- */
+const FB_CFG = {
+  apiKey: "AIzaSyC6UIkyiy-E8BsVEkGpNZlFPWILgZyGezI",
+  authDomain: "mahmoud-ai-chat.firebaseapp.com",
+  projectId: "mahmoud-ai-chat",
+  storageBucket: "mahmoud-ai-chat.firebasestorage.app",
+  messagingSenderId: "470097303284",
+  appId: "1:470097303284:web:ec042f87db7b3937d570a1"
+};
+const AUTH_KEY = "mmrouter.auth.v1";      // الحسابات القديمة اللي كانت في المتصفح
+const KEY_STORE = "mmrouter.key.v1::";    // مفتاح التشفير المشتق، لكل إيميل على الجهاز ده
+const KEYS_LOCAL_KEY = "mmrouter.keyslocal.v1";
+const SYNC_MAX_BYTES = 900000;
+
+let fbApp = null, fbAuth = null, fbDb = null, fbReady = false;
+try {
+  fbApp = initializeApp(FB_CFG);
+  fbAuth = getAuth(fbApp);
+  fbDb = getFirestore(fbApp);
+  fbReady = true;
+} catch (e) { console.warn("firebase init", e); }
+
+const SYNC = { uid:null, key:null, salt:null, ver:0, keysLocal:false, busy:false, pending:false,
+               applying:false, lastAt:0, state:"off", msg:"", unsub:null, pullAt:0 };
+
+function readAuth(){ try { const a = JSON.parse(localStorage.getItem(AUTH_KEY)); if (a && a.users) return a; } catch(e){} return { users:{}, current:null }; }
+function writeAuth(a){ try { localStorage.setItem(AUTH_KEY, JSON.stringify(a)); } catch(e){} }
 function authMsg(t){ const el = $("#a-msg"); if (el) el.textContent = t || ""; }
 function b64(buf){ let s = ""; const b = new Uint8Array(buf); for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s); }
 function unb64(str){ const bin = atob(str); const b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b; }
 function randomSalt(){ const b = new Uint8Array(16); crypto.getRandomValues(b); return b64(b.buffer); }
-async function hashPassword(password, saltB64, iterations){
-  const enc = new TextEncoder();
-  const km = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name:"PBKDF2", salt: unb64(saltB64), iterations: iterations, hash:"SHA-256" }, km, 256);
-  return b64(bits);
+async function sha256hex(s){
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+async function deriveKey(password, saltB64){
+  const km = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name:"PBKDF2", salt: unb64(saltB64), iterations: 150000, hash:"SHA-256" },
+    km, { name:"AES-GCM", length:256 }, true, ["encrypt", "decrypt"]);
+}
+async function keyToB64(key){ return b64(await crypto.subtle.exportKey("raw", key)); }
+async function keyFromB64(str){
+  return crypto.subtle.importKey("raw", unb64(str), { name:"AES-GCM" }, true, ["encrypt", "decrypt"]);
+}
+async function encryptJSON(key, obj){
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name:"AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+  return b64(iv.buffer) + "." + b64(ct);
+}
+async function decryptJSON(key, str){
+  const parts = String(str || "").split(".");
+  if (parts.length !== 2) throw new Error("bad-cipher");
+  const pt = await crypto.subtle.decrypt({ name:"AES-GCM", iv: unb64(parts[0]) }, key, unb64(parts[1]));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
+/* ---------- شكل البيانات اللي بتتزامن ---------- */
+function payloadFromLocal(){
+  const deleted = db.deleted || {};
+  const provs = db.providers.map(p => {
+    const c = Object.assign({}, p);
+    if (SYNC.keysLocal) delete c.key;
+    if (!c.updatedAt) c.updatedAt = Date.now();
+    return c;
+  });
+  const convs = db.conversations.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const out = { v:1, providers: provs, conversations: convs, deleted: deleted,
+                settings: { egy: ui.egy, allowPaid: ui.allowPaid }, savedAt: Date.now() };
+  // حد أقصى لحجم المستند: نسيب أحدث المحادثات بس
+  let json = JSON.stringify(out);
+  while (json.length > SYNC_MAX_BYTES && out.conversations.length > 1) {
+    out.conversations.pop();
+    json = JSON.stringify(out);
+  }
+  return out;
+}
+function tomb(obj, id){ if (!obj.deleted) obj.deleted = {}; if (!obj.deleted.convs) obj.deleted.convs = {}; if (!obj.deleted.providers) obj.deleted.providers = {}; return obj; }
+function mergePayload(local, remote){
+  remote = remote || {};
+  const out = {
+    providers: (local.providers || []).slice(),
+    conversations: (local.conversations || []).slice(),
+    deleted: { convs: {}, providers: {} },
+    settings: Object.assign({}, local.settings || {}, remote.settings || {})
+  };
+  const dl = (local.deleted || {}), dr = (remote.deleted || {});
+  Object.assign(out.deleted.convs, dl.convs || {}, dr.convs || {});
+  Object.assign(out.deleted.providers, dl.providers || {}, dr.providers || {});
+
+  const pById = new Map(out.providers.map(p => [p.id, p]));
+  (remote.providers || []).forEach(rp => {
+    const cur = pById.get(rp.id);
+    if (!cur) { pById.set(rp.id, rp); return; }
+    const newer = (rp.updatedAt || 0) > (cur.updatedAt || 0);
+    const merged = newer ? Object.assign({}, cur, rp) : Object.assign({}, rp, cur);
+    if (!merged.key && cur.key) merged.key = cur.key;       // المفتاح اللي على الجهاز ده مبيتمسحش
+    if (!merged.models || !merged.models.length) merged.models = cur.models || rp.models || [];
+    pById.set(rp.id, merged);
+  });
+  out.providers = [...pById.values()];
+
+  const cById = new Map(out.conversations.map(c => [c.id, c]));
+  (remote.conversations || []).forEach(rc => {
+    const cur = cById.get(rc.id);
+    if (!cur) { cById.set(rc.id, rc); return; }
+    const newer = (rc.updatedAt || 0) > (cur.updatedAt || 0);
+    cById.set(rc.id, newer ? Object.assign({}, cur, rc) : Object.assign({}, rc, cur));
+  });
+  out.conversations = [...cById.values()];
+
+  // شيل اللي اتمسح على أي جهاز
+  out.providers = out.providers.filter(p => {
+    const t = out.deleted.providers[p.id];
+    return !(t && t >= (p.updatedAt || 0));
+  });
+  out.conversations = out.conversations.filter(c => {
+    const t = out.deleted.convs[c.id];
+    return !(t && t >= (c.updatedAt || 0));
+  });
+  out.deleted.providers = Object.fromEntries(Object.entries(out.deleted.providers).filter(([id, t]) => {
+    const p = out.providers.find(x => x.id === id); return !p || t < (p.updatedAt || 0);
+  }));
+  out.deleted.convs = Object.fromEntries(Object.entries(out.deleted.convs).filter(([id, t]) => {
+    const c = out.conversations.find(x => x.id === id); return !c || t < (c.updatedAt || 0);
+  }));
+  return out;
+}
+function applyPayload(p){
+  SYNC.applying = true;
+  try {
+    db.providers = Array.isArray(p.providers) ? p.providers : [];
+    db.conversations = Array.isArray(p.conversations) ? p.conversations : [];
+    db.deleted = p.deleted || { convs:{}, providers:{} };
+    if (p.settings) {
+      if (typeof p.settings.egy === "boolean") { ui.egy = p.settings.egy; setEgy(ui.egy); }
+      if (typeof p.settings.allowPaid === "boolean") { ui.allowPaid = p.settings.allowPaid; renderPaid(); }
+    }
+    if (!db.providers.find(x => x.id === db.activeProviderId)) db.activeProviderId = db.providers[0] ? db.providers[0].id : null;
+    if (!db.conversations.find(x => x.id === db.activeConvId)) db.activeConvId = db.conversations[0] ? db.conversations[0].id : null;
+    save();
+  } finally { SYNC.applying = false; }
+}
+
+/* ---------- المزامنة ---------- */
+function syncStatus(state, msg){
+  SYNC.state = state; SYNC.msg = msg || "";
+  renderSync();
+}
+function renderSync(){
+  const el = $("#sync-status"); if (!el) return;
+  const row = el.parentElement;
+  if (row) { row.classList.toggle("ok", SYNC.state === "ok"); row.classList.toggle("err", SYNC.state === "err"); }
+  const t = (ts) => { try { return new Date(ts).toLocaleTimeString("ar-EG", { hour:"2-digit", minute:"2-digit" }); } catch(e){ return ""; } };
+  if (!fbReady) el.textContent = "المزامنة مش متاحة دلوقتي";
+  else if (SYNC.state === "syncing") el.textContent = "بيزامن…";
+  else if (SYNC.state === "ok") el.textContent = "متزامن ✓ " + t(SYNC.lastAt);
+  else if (SYNC.state === "err") el.textContent = "مش متزامن — " + (SYNC.msg || "حاول تاني");
+  else if (SYNC.state === "offline") el.textContent = "مفيش نت — البيانات محفوظة على الجهاز";
+  else el.textContent = "مش متزامن";
+}
+let pushTimer = null;
+function queuePush(){
+  if (!fbReady || !SYNC.uid || !SYNC.key || SYNC.applying) return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => { pushNow(); }, 1200);
+}
+function userRef(){ return doc(fbDb, "users", SYNC.uid); }
+async function pushNow(){
+  if (!fbReady || !SYNC.uid || !SYNC.key) return;
+  if (SYNC.busy) { SYNC.pending = true; return; }
+  SYNC.busy = true; syncStatus("syncing");
+  let needMerge = false, newVer = SYNC.ver;
+  try {
+    const enc = await encryptJSON(SYNC.key, payloadFromLocal());
+    await runTransaction(fbDb, async (tx) => {
+      const snap = await tx.get(userRef());
+      const curVer = snap.exists() ? (snap.data().ver || 0) : 0;
+      if (curVer > SYNC.ver) { needMerge = true; return; }
+      newVer = curVer + 1;
+      tx.set(userRef(), { email: currentUser, saltEnc: SYNC.salt, enc: enc, ver: newVer, updatedAt: Date.now(), keysLocal: !!SYNC.keysLocal });
+    });
+    if (!needMerge) { SYNC.ver = newVer; SYNC.lastAt = Date.now(); syncStatus("ok"); }
+  } catch (e) {
+    const offline = /unavailable|offline|network|Failed to get document/i.test(String(e && e.message || e));
+    syncStatus(offline ? "offline" : "err", (e && e.message ? e.message : "").slice(0, 80));
+  } finally {
+    SYNC.busy = false;
+    if (needMerge) { await pullNow(); SYNC.pending = true; }
+    if (SYNC.pending) { SYNC.pending = false; if (!needMerge) queuePush(); }
+  }
+}
+async function pullNow(){
+  if (!fbReady || !SYNC.uid || !SYNC.key) return false;
+  try {
+    const snap = await getDoc(userRef());
+    if (!snap.exists()) return false;
+    const d = snap.data();
+    const ver = d.ver || 0;
+    if (ver <= SYNC.ver) return false;
+    if (!SYNC.salt && d.saltEnc) SYNC.salt = d.saltEnc;
+    let remote;
+    try { remote = await decryptJSON(SYNC.key, d.enc); }
+    catch (e) { syncStatus("err", "المفاتيح مش بتتفتح بالباسورد ده"); return false; }
+    const merged = mergePayload(payloadFromLocal(), remote);
+    SYNC.ver = ver;
+    applyPayload(merged);
+    renderAll();
+    SYNC.lastAt = Date.now();
+    syncStatus("ok");
+    return true;
+  } catch (e) {
+    const offline = /unavailable|offline|network|Failed to get document/i.test(String(e && e.message || e));
+    syncStatus(offline ? "offline" : "err", (e && e.message ? e.message : "").slice(0, 80));
+    return false;
+  }
+}
+function watchRemote(){
+  if (!fbReady || SYNC.unsub) return;
+  try {
+    SYNC.unsub = onSnapshot(userRef(), (snap) => {
+      if (!snap.exists()) return;
+      const d = snap.data();
+      if ((d.ver || 0) <= SYNC.ver) return;
+      pullNow();
+    }, () => {});
+  } catch (e) {}
+}
+
+/* ---------- الدخول ---------- */
+let authMode = "in";
+function fbErrMsg(e){
+  const code = (e && e.code) || "";
+  if (code === "auth/email-already-in-use") return "الإيميل ده متسجل قبل كده، يعني الحساب موجود. اضغط «دخول» وادخل بنفس الباسورد.";
+  if (code === "auth/user-not-found") return "مفيش حساب بالإيميل ده. اضغط «حساب جديد» واعمله.";
+  if (code === "auth/wrong-password" || code === "auth/invalid-credential") return "الباسورد غلط.";
+  if (code === "auth/invalid-email") return "الإيميل مش مكتوب صح.";
+  if (code === "auth/weak-password") return "الباسورد لازم ٦ حروف أو أرقام على الأقل.";
+  if (code === "auth/missing-password") return "اكتب الباسورد.";
+  if (code === "auth/too-many-requests") return "محاولات كتير على نفس الحساب. استنى شوية وجرب تاني.";
+  if (code === "auth/network-request-failed") return "مفيش اتصال بالنت. جرب تاني لما النت يرجع.";
+  if (code === "auth/operation-not-allowed") return "الدخول بالإيميل والباسورد مش مفعّل في المشروع.";
+  if (code === "auth/invalid-api-key" || code === "auth/configuration-not-found") return "إعدادات Firebase مش مظبوطة.";
+  return "حصلت مشكلة: " + (code || (e && e.message) || "خطأ غير معروف");
+}
+async function accountFlagExists(email){
+  try {
+    const h = await sha256hex(String(email).trim().toLowerCase());
+    const s = await getDoc(doc(fbDb, "accounts", h));
+    return s.exists();
+  } catch (e) { return null; }
+}
+async function writeAccountFlag(email){
+  try {
+    const h = await sha256hex(String(email).trim().toLowerCase());
+    await setDoc(doc(fbDb, "accounts", h), { hasAccount: true, at: Date.now() }, { merge: true });
+  } catch (e) {}
 }
 function showAuth(mode){
   authMode = mode || "in";
@@ -1544,25 +1819,71 @@ function showAuth(mode){
   $("#tab-signup").classList.toggle("on", authMode === "up");
   $("#a-submit").textContent = authMode === "in" ? "دخول" : "إنشاء الحساب";
   $("#a-pass").setAttribute("autocomplete", authMode === "in" ? "current-password" : "new-password");
-  authMsg("");
+  if (!authMsg._keep) authMsg("");
+  authMsg._keep = false;
 }
 function enterApp(){
   $("#auth").hidden = true;
   $("#layout").style.display = "flex";
-  $("#acc-email").textContent = currentUser;
-  load();
+  $("#acc-email").textContent = currentUser || "";
   renderAll();
+  renderSync();
 }
-function signOut(){
+async function signOut(){
   save();
+  clearTimeout(pushTimer);
+  try { if (SYNC.unsub) SYNC.unsub(); } catch (e) {}
+  SYNC.unsub = null; SYNC.uid = null; SYNC.key = null; SYNC.salt = null; SYNC.ver = 0;
+  try { if (fbReady) await fbSignOut(fbAuth); } catch (e) {}
   currentUser = null;
-  const a = readAuth(); a.current = null; writeAuth(a);
-  db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
+  db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null, deleted: { convs:{}, providers:{} } };
   renderAll();
   showAuth("in");
   $("#a-pass").value = "";
   authMsg("");
 }
+function rememberKey(email, b64key){ try { localStorage.setItem(KEY_STORE + email, b64key); } catch (e) {} }
+function forgetKey(email){ try { localStorage.removeItem(KEY_STORE + email); } catch (e) {} }
+function storedKey(email){ try { return localStorage.getItem(KEY_STORE + email); } catch (e) { return null; } }
+
+async function afterSignIn(user, pass, opts){
+  const email = (user.email || "").toLowerCase();
+  SYNC.uid = user.uid;
+  currentUser = email;
+  // الحساب القديم اللي كان في المتصفح بقى له حساب سحابي، فمش محتاجين نفضل نطلب الباسورد كل مرة
+  try { const la = readAuth(); if (la.current) { la.current = null; writeAuth(la); } } catch (e) {}
+  loadLocal();
+  const snap = await getDoc(userRef());
+  if (snap.exists()) {
+    const d = snap.data();
+    SYNC.salt = d.saltEnc || randomSalt();
+    SYNC.key = await deriveKey(pass, SYNC.salt);
+    let remote = null;
+    try { remote = await decryptJSON(SYNC.key, d.enc); }
+    catch (e) {
+      SYNC.key = null; SYNC.uid = null; currentUser = null;
+      authMsg("الباسورد بيفتح الحساب، بس مش بيفتح المفاتيح المحفوظة. المفاتيح دي اتقفلت بالباسورد اللي اتعمل بيه الحساب أول مرة. لو الباسورد اتغير، رجّعه زي ما كان.");
+      throw new Error("bad-key");
+    }
+    SYNC.ver = d.ver || 0;
+    const merged = mergePayload(payloadFromLocal(), remote);
+    applyPayload(merged);
+    rememberKey(email, await keyToB64(SYNC.key));
+    await pushNow();
+  } else {
+    SYNC.salt = randomSalt();
+    SYNC.key = await deriveKey(pass, SYNC.salt);
+    SYNC.ver = 0;
+    rememberKey(email, await keyToB64(SYNC.key));
+    await writeAccountFlag(email);
+    await pushNow();
+  }
+  watchRemote();
+  renderAll();
+  syncStatus(SYNC.state === "off" ? "ok" : SYNC.state);
+  enterApp();
+}
+
 async function submitAuth(){
   const email = ($("#a-email").value || "").trim().toLowerCase();
   const pass = $("#a-pass").value || "";
@@ -1571,40 +1892,51 @@ async function submitAuth(){
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { authMsg("اكتب إيميل صح."); return; }
   if (pass.length < 6) { authMsg("الباسورد لازم ٦ حروف أو أرقام على الأقل."); return; }
   if (!window.crypto || !crypto.subtle) { authMsg("المتصفح ده مش بيدعم التشفير، جرّب متصفح تاني."); return; }
+  if (!fbReady) { authMsg("مش قادر أوصل للسيرفر. اتأكد من النت وجرب تاني."); return; }
   btn.disabled = true;
   const old = btn.textContent;
   btn.textContent = "لحظة…";
   try {
-    const a = readAuth();
-    const user = a.users[email];
     if (authMode === "up") {
-      if (user) { authMsg("الإيميل ده متسجل قبل كده. سجّل دخول."); return; }
-      const salt = randomSalt();
-      const iterations = 150000;
-      const hash = await hashPassword(pass, salt, iterations);
-      a.users[email] = { email: email, salt: salt, iterations: iterations, hash: hash, createdAt: Date.now() };
-      a.current = email;
-      writeAuth(a);
-      currentUser = email;
-      enterApp();
-      toast("تم إنشاء الحساب");
+      let cred;
+      try {
+        cred = await fbCreateUser(fbAuth, email, pass);
+      } catch (e) {
+        if ((e && e.code) === "auth/email-already-in-use") {
+          authMsg("الإيميل ده متسجل قبل كده — الحساب موجود بالفعل. اضغط «دخول» وادخل بنفس الباسورد.");
+          return;
+        }
+        throw e;
+      }
+      await writeAccountFlag(email);
+      await afterSignIn(cred.user, pass);
+      toast("تم إنشاء الحساب، وبياناتك بقت على حسابك");
     } else {
-      if (!user) { authMsg("مفيش حساب بالإيميل ده على المتصفح ده. اعمل حساب جديد."); return; }
-      const hash = await hashPassword(pass, user.salt, user.iterations || 150000);
-      if (hash !== user.hash) { authMsg("الباسورد غلط."); return; }
-      a.current = email;
-      writeAuth(a);
-      currentUser = email;
-      enterApp();
+      let cred;
+      try {
+        cred = await fbSignIn(fbAuth, email, pass);
+      } catch (e) {
+        const code = (e && e.code) || "";
+        if (code === "auth/user-not-found") { authMsg("مفيش حساب بالإيميل ده. اضغط «حساب جديد» واعمله."); return; }
+        if (code === "auth/wrong-password" || code === "auth/invalid-credential") {
+          const exists = await accountFlagExists(email);
+          if (exists === false) { authMsg("مفيش حساب بالإيميل ده. اضغط «حساب جديد» واعمله."); return; }
+          authMsg("الباسورد غلط.");
+          return;
+        }
+        throw e;
+      }
+      await afterSignIn(cred.user, pass);
     }
     $("#a-pass").value = "";
   } catch (e) {
-    authMsg("حصلت مشكلة: " + (e && e.message ? e.message : e));
+    if (!(e && e.message === "bad-key")) authMsg(fbErrMsg(e));
   } finally {
     btn.disabled = false;
     btn.textContent = old;
   }
 }
+
 function initAuth(){
   $("#tab-signin").onclick = () => showAuth("in");
   $("#tab-signup").onclick = () => showAuth("up");
@@ -1616,14 +1948,69 @@ function initAuth(){
     f.type = f.type === "password" ? "text" : "password";
     $("#a-eye").textContent = f.type === "password" ? "إظهار" : "إخفاء";
   };
-  $("#btn-signout").onclick = () => { if (confirm("تخرج من الحساب؟ المحادثات هتفضل محفوظة وترجع تلاقيها لما تدخل تاني.")) signOut(); };
+  $("#btn-signout").onclick = () => { if (confirm("تخرج من الحساب؟ المحادثات محفوظة على حسابك، وهتلاقيها لما تدخل تاني من أي جهاز.")) signOut(); };
+  SYNC.keysLocal = (function(){ try { return localStorage.getItem(KEYS_LOCAL_KEY) === "1"; } catch (e) { return false; } })();
+  renderKeysLocal();
+  const kl = $("#btn-keyslocal");
+  if (kl) kl.onclick = () => {
+    SYNC.keysLocal = !SYNC.keysLocal;
+    try { localStorage.setItem(KEYS_LOCAL_KEY, SYNC.keysLocal ? "1" : "0"); } catch (e) {}
+    renderKeysLocal();
+    toast(SYNC.keysLocal ? "تمام، المفاتيح هتفضل على الجهاز ده ومش هتطلع منه" : "تمام، المفاتيح هتتزامن مع حسابك مشفّرة");
+    queuePush();
+  };
+  const syncBtn = $("#btn-sync");
+  if (syncBtn) syncBtn.onclick = async () => { await pullNow(); await pushNow(); };
+  window.addEventListener("online", () => { queuePush(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && Date.now() - SYNC.pullAt > 15000) { SYNC.pullAt = Date.now(); pullNow(); }
+  });
+
+  // حساب قديم كان متخزن في المتصفح: نستعمل نفس الإيميل ونطلب الباسورد مرة واحدة
   const a = readAuth();
-  if (a.current && a.users[a.current]) {
-    currentUser = a.current;
-    enterApp();
-  } else {
-    showAuth("in");
+  const legacyEmail = a.current && a.users[a.current] ? a.current : "";
+  if (legacyEmail) { $("#a-email").value = legacyEmail; }
+
+  if (!fbReady) { showAuth("in"); authMsg("المزامنة مش متاحة دلوقتي. جرب تحدّث الصفحة."); return; }
+
+  showAuth("in");
+  if (legacyEmail) {
+    authMsg("الحساب القديم على الجهاز ده: اكتب الباسورد مرة واحدة، وهنرفع مزوّدينك ومحادثاتك على حسابك عشان تفتح من أي جهاز.");
+    authMsg._keep = true;
   }
+  fbOnAuth(fbAuth, async (user) => {
+    if (!user) { showAuth("in"); return; }
+    const email = (user.email || "").toLowerCase();
+    const sk = storedKey(email);
+    if (!sk) {
+      $("#a-email").value = email;
+      authMsg("اكتب الباسورد مرة واحدة على الجهاز ده عشان نقدر نفتح المفاتيح المشفّرة.");
+      authMsg._keep = true;
+      return;
+    }
+    try {
+      currentUser = email;
+      SYNC.uid = user.uid;
+      SYNC.key = await keyFromB64(sk);
+      loadLocal();
+      const snap = await getDoc(userRef());
+      if (snap.exists()) {
+        const d = snap.data();
+        SYNC.salt = d.saltEnc || null;
+        SYNC.ver = d.ver || 0;
+        let remote = null;
+        try { remote = await decryptJSON(SYNC.key, d.enc); } catch (e) { remote = null; }
+        if (remote) applyPayload(mergePayload(payloadFromLocal(), remote));
+      }
+      watchRemote();
+      syncStatus("ok", "");
+      enterApp();
+      pullNow();
+    } catch (e) {
+      showAuth("in");
+      authMsg("مش قادر أفتح البيانات على الجهاز ده. اكتب الباسورد تاني.");
+    }
+  });
 }
 
 /* ---------- boot ---------- */

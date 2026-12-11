@@ -159,7 +159,10 @@ button{cursor:pointer;background:none;border:0}
 .field input:focus{border-color:var(--accent)}
 .ltr{direction:ltr;text-align:left}
 .presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.preset{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 12px;font-size:13px}
+.preset{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 12px;font-size:13px;line-height:1.5}
+.pbadge{font-size:10.5px;padding:1px 7px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-weight:700;white-space:nowrap;flex:none}
+.pbadge.warn{background:var(--warn-soft);color:var(--warn)}
+.pbadge.paid{background:transparent;color:var(--muted);border:1px solid var(--line)}
 .status{margin-top:8px;font-size:13.5px}
 .status.ok{color:var(--accent)}
 .status.bad{color:var(--danger)}

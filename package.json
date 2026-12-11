@@ -1,9 +1,0 @@
-{
-  "name": "mahmoud-ai-chat",
-  "private": true,
-  "version": "1.0.0",
-  "description": "Arabic-first multi-provider chat app (static client + two small serverless routes)",
-  "dependencies": {
-    "ws": "^8.18.0"
-  }
-}

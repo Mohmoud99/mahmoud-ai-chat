@@ -171,9 +171,15 @@ button{cursor:pointer;background:none;border:0}
 .status{margin-top:8px;font-size:13.5px}
 .status.ok{color:var(--accent)}
 .status.bad{color:var(--danger)}
-.mfilter{display:flex;gap:6px;margin-bottom:10px}
-.mfilter button{flex:1;height:38px;border-radius:11px;border:1px solid var(--line);background:var(--bg);font-size:13px;font-weight:600;color:var(--muted)}
-.mfilter button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.mfilter{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+.fchip{aspect-ratio:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+  border:1px solid var(--line);background:var(--bg);border-radius:14px;color:var(--muted);padding:4px 2px;min-width:0}
+.fchip .fl{font-size:11.5px;font-weight:600;line-height:1.2}
+.fchip .fc{font-size:10.5px;opacity:.8;line-height:1.1}
+.fchip .fi{display:flex;align-items:center;justify-content:center;height:17px}
+.fchip.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.fchip.on .fl{font-weight:700}
+@media (min-width:560px){.mfilter{grid-template-columns:repeat(6,1fr)}.fchip{max-width:110px}}
 .search{width:100%;height:44px;border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:0 12px;margin-bottom:10px;outline:none}
 .mrow{display:flex;align-items:center;gap:10px;padding:11px 4px;border-bottom:1px solid var(--line);width:100%;text-align:start}
 .mrow .mid{flex:1;min-width:0;font-size:13.5px;direction:ltr;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -344,10 +350,7 @@ button{cursor:pointer;background:none;border:0}
   <div class="panel">
     <div class="panel-head"><h3>الموديلات</h3><button class="iconbtn" data-close>✕</button></div>
     <div class="panel-body">
-      <div class="mfilter">
-        <button id="mf-free" class="on">المجاني فقط</button>
-        <button id="mf-all">كل الموديلات</button>
-      </div>
+      <div class="mfilter" id="mfilter"></div>
       <input class="search" id="model-search" placeholder="دوّر باسم الموديل…" autocomplete="off">
       <div id="mlist"></div>
       <div class="field" style="margin-top:14px">
@@ -411,7 +414,7 @@ const PRESETS = [
     notes:["بدّل ACCOUNT_ID برقم حسابك في Cloudflare.","سيرفر Cloudflare مابيبعتش سماح للمتصفح، فمحتاج بروكسي كمان."] }
 ];
 let db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
-const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:true };
+const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null, freeOnly:true, caps:[] };
 
 /* ---------- storage ---------- */
 let currentUser = null;
@@ -853,6 +856,36 @@ function isFreeModel(m){
   const pl = priceLabel(m);
   return !!(pl && pl.free);
 }
+function renderFilters(all, free, pool){
+  const box = $("#mfilter");
+  if (!box) return;
+  box.innerHTML = "";
+  const tile = (opts) => {
+    const b = document.createElement("button");
+    b.className = "fchip" + (opts.on ? " on" : "");
+    if (opts.icon) { const i = document.createElement("span"); i.className = "fi"; i.innerHTML = CAP_ICONS[opts.icon]; b.appendChild(i); }
+    const l = document.createElement("span"); l.className = "fl"; l.textContent = opts.label; b.appendChild(l);
+    if (typeof opts.count === "number") { const c = document.createElement("span"); c.className = "fc"; c.textContent = opts.count; b.appendChild(c); }
+    b.setAttribute("aria-pressed", opts.on ? "true" : "false");
+    b.onclick = opts.onclick;
+    box.appendChild(b);
+  };
+  tile({ label:"مجاني", count: free.length, on: ui.freeOnly,
+    onclick: () => { ui.freeOnly = true; renderModels(); } });
+  tile({ label:"الكل", count: all.length, on: !ui.freeOnly,
+    onclick: () => { ui.freeOnly = false; renderModels(); } });
+  ["text","image","video","audio"].forEach(cap => {
+    const on = (ui.caps || []).indexOf(cap) >= 0;
+    const n = pool.filter(m => Array.isArray(m.mods) && m.mods.indexOf(cap) >= 0).length;
+    tile({ label: CAP_LABEL[cap], icon: cap, count: n, on: on,
+      onclick: () => {
+        ui.caps = ui.caps || [];
+        const i = ui.caps.indexOf(cap);
+        if (i >= 0) ui.caps.splice(i, 1); else ui.caps.push(cap);
+        renderModels();
+      } });
+  });
+}
 function renderModels(){
   const p = currentProviderForModel();
   const box = $("#mlist"); box.innerHTML = "";
@@ -861,22 +894,27 @@ function renderModels(){
   const free = all.filter(isFreeModel);
   const priced = all.filter(m => m.pricing);
   const unpriced = all.length - priced.length;
-  const btnFree = $("#mf-free"), btnAll = $("#mf-all");
-  if (btnFree) btnFree.textContent = "المجاني فقط (" + free.length + ")";
-  if (btnAll) btnAll.textContent = "كل الموديلات (" + all.length + ")";
-  if (btnFree) btnFree.classList.toggle("on", ui.freeOnly);
-  if (btnAll) btnAll.classList.toggle("on", !ui.freeOnly);
   const pool = ui.freeOnly ? free : all;
+  renderFilters(all, free, pool);
   const q = ($("#model-search").value || "").toLowerCase().trim();
   const c = activeConv();
   const chosen = (c && c.providerId === p.id ? c.model : null) || p.model;
-  const list = pool.filter(m => !q || m.id.toLowerCase().includes(q));
+  const wantCaps = ui.caps || [];
+  const list = pool.filter(m => {
+    if (q && !m.id.toLowerCase().includes(q)) return false;
+    if (wantCaps.length) {
+      const mods = Array.isArray(m.mods) ? m.mods : [];
+      return wantCaps.every(x => mods.indexOf(x) >= 0);
+    }
+    return true;
+  });
   if (!list.length) {
     let msg;
     if (!all.length) msg = "مفيش موديلات محفوظة. اضغط «تحديث القائمة» أو اكتب الاسم تحت.";
     else if (q) msg = "مفيش نتيجة للبحث.";
     else if (!priced.length) msg = "المزوّد ده مابيبعتش سعر للموديلات، فمش بقدر أحدد المجاني منها. اضغط «كل الموديلات» تشوفهم كلهم.";
-    else if (!free.length) msg = "مفيش موديلات مجانية عند المزوّد ده دلوقتي. اضغط «كل الموديلات».";
+    else if (!free.length) msg = "مفيش موديلات مجانية عند المزوّد ده دلوقتي. اضغط «الكل».";
+    else if ((ui.caps || []).length) msg = "مفيش موديل فيه كل الخصائص اللي اخترتها. شيل واحدة منهم أو اضغط «الكل».";
     else msg = "مفيش نتيجة.";
     box.innerHTML = '<div class="list-empty">' + msg + '</div>';
     return;
@@ -1102,8 +1140,6 @@ $("#btn-save-provider").onclick = saveProvider;
 $("#btn-fetch-models").onclick = () => doFetchModels(true);
 $("#btn-refresh-models").onclick = () => doFetchModels(false);
 $("#model-search").oninput = renderModels;
-$("#mf-free").onclick = () => { ui.freeOnly = true; renderModels(); };
-$("#mf-all").onclick = () => { ui.freeOnly = false; renderModels(); };
 $("#f-base").addEventListener("input", updateDest);
 $("#f-proxy").addEventListener("input", updateDest);
 $("#btn-manual").onclick = () => {

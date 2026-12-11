@@ -438,7 +438,7 @@ const AUTO = "__auto__";
 const EGY_PROMPT = "اتكلم معايا بالعامية المصرية وبساطة، كلام قصير وواضح من غير فصحى ولا رسميات، من غير ما تشرح إنك بتتكلم مصري.";
 
 /* ---------- قاموس العامية المصرية: بيتحمّل من egy-phrases.json ---------- */
-const EGY_DICT = { groups: [], ready: false, rot: 0 };
+const EGY_DICT = { groups: [], intents: [], ready: false, rot: 0 };
 const EGY_STOP = ("انا انت انتي هو هي احنا انتم هم من في علي عن مع الي اللي ده دي دا كده كدا ايه ايش ليه لاني عشان علشان بس كان كانت يكون ممكن عايز عاوز نفسي حاجه حاجة ازاي اوي قوي جدا كمان تاني برضو يعني ولا او لو ثم لكن مش ما لا فين امتي مين خلاص بقى بقي فيه فيها عليه عليها قال قالت اقول بقول").split(" ");
 function egyNorm(s){
   return String(s || "")
@@ -471,6 +471,11 @@ async function loadEgyDict(){
         norm: egyNorm(it.p + " " + (it.when || ""))
       }))
     })).filter(g => g.items.length);
+    EGY_DICT.intents = (Array.isArray(d.intents) ? d.intents : []).filter(x => x && Array.isArray(x.phrases)).map(x => ({
+      id: String(x.id || ""), name: String(x.name || ""),
+      kw: (Array.isArray(x.kw) ? x.kw : []).map(egyNorm).filter(Boolean),
+      phrases: x.phrases.filter(y => y && y.p).map(y => ({ p: String(y.p), near: (y.near === 1 || y.near === 2 || y.near === 3) ? y.near : 0 }))
+    }));
     EGY_DICT.ready = EGY_DICT.groups.length > 0;
   } catch (e) {}
 }
@@ -521,11 +526,29 @@ const NEAR_TXT = [
   "درجة القرب: عشرة عمر. كلام فيه دفء وثقة، زي «يا أخويا» و«إنت مش غريب».",
   "درجة القرب: مقرب جدًا. كلام فيه محبة صريحة ودلع زي ما الأصحاب المقرّبين بيتكلموا."
 ];
+function egyIntent(userText){
+  if (!EGY_DICT.intents.length) return null;
+  const t = " " + egyNorm(userText) + " ";
+  for (let i = 0; i < EGY_DICT.intents.length; i++){
+    const it = EGY_DICT.intents[i];
+    for (let j = 0; j < it.kw.length; j++){
+      if (t.indexOf(" " + it.kw[j]) >= 0) {
+        const ph = it.phrases.filter(y => y.near <= ui.near);
+        if (ph.length) return { name: it.name, phrases: ph.map(y => y.p) };
+      }
+    }
+  }
+  return null;
+}
 function egySystemPrompt(userText, ctxText){
   if (!ui.egy) return null;
   const picked = egyPickPhrases(userText || "", ctxText || "", 5);
   if (!picked.length) return EGY_PROMPT;
   const lines = picked.map(x => "- «" + x.it.p + "»" + (x.it.when ? ": " + x.it.when : "") + (x.it.ex ? " (مثال: " + x.it.ex + ")" : ""));
+  const intent = egyIntent(userText || "");
+  const openTxt = intent
+    ? "\n\nاللي بيكلمك دلوقتي " + intent.name + ". لازم تبدأ ردك بعبارة قصيرة على قد الموقف، واحدة من دول: «" + intent.phrases.slice(0, 4).join("» أو «") + "». العبارة دي سطر واحد في أول الرد، وبعدها كمّل الجواب الحقيقي كامل ومفصل زي ما هو مطلوب. ممنوع العبارة تاخد مكان الشرح أو تختصر الجواب: العبارة الأول، وبعدها الحل أو الشرح كله."
+    : "";
   const HEAT_TXT = [
     "مستوى الرد دلوقتي: عادي. خليك خفيف ومهذب، هزار بسيط لو الموقف بيسمح، وماتنزلش على الشخص نفسه.",
     "مستوى الرد دلوقتي: تقيل شوية. مسموح بالتريقة والتقل الخفيف زي ما الأصحاب بيعملوا مع بعض، من غير شتيمة ولا إهانة حقيقية.",
@@ -533,7 +556,7 @@ function egySystemPrompt(userText, ctxText){
   ];
   return EGY_PROMPT +
     "\n\nعندك عبارات مصرية من الشارع، دي اللي تنفع للموضوع اللي بيتكلم فيه دلوقتي:\n" + lines.join("\n") +
-    "\n\n" + HEAT_TXT[ui.heat] + "\n" + NEAR_TXT[ui.near] +
+    openTxt + "\n\n" + HEAT_TXT[ui.heat] + "\n" + NEAR_TXT[ui.near] +
     "\nإزاي تستخدمها: استخدم عبارة واحدة منهم في ردك لو مناسبة للموقف (واتنين بالكتير لو الرد طويل). حطها جوه الكلام طبيعي كأنك مصري بيتكلم، وماتكتبهاش كقايمة وماتقولش إنك بتستخدم مثل أو حكمة. لو الموضوع جد أو حساس (صحة، فلوس، مشكلة كبيرة) سيبك من العبارات ورد واضح ومختصر. لو مفيش عبارة مناسبة، رد عادي من غير أي عبارة.";
 }
 const PRESETS = [

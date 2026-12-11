@@ -170,6 +170,23 @@ button{cursor:pointer;background:none;border:0}
 .badge{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);flex:none;white-space:nowrap}
 .badge.free{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
 .list-empty{color:var(--muted);font-size:14px;padding:16px 4px;text-align:center}
+.auth{position:fixed;inset:0;z-index:70;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px}
+.auth[hidden]{display:none}
+.authcard{width:100%;max-width:420px;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:22px}
+.authcard h1{margin:0 0 4px;font-size:20px}
+.authcard .sub{margin:0 0 16px;color:var(--muted);font-size:13.5px;line-height:1.6}
+.auth-tabs{display:flex;gap:6px;margin-bottom:14px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:4px}
+.auth-tabs button{flex:1;height:38px;border-radius:9px;font-size:14px;font-weight:600;color:var(--muted)}
+.auth-tabs button.on{background:var(--accent);color:#fff}
+.authcard .field{margin-bottom:12px}
+.authcard .field input{height:46px}
+.authbtn{width:100%;height:48px;border-radius:14px;background:var(--accent);color:#fff;font-weight:700;font-size:15px;margin-top:4px}
+.authbtn[disabled]{opacity:.6}
+.authnote{margin-top:14px;background:var(--warn-soft);color:var(--warn);border-radius:12px;padding:10px 12px;font-size:12.5px;line-height:1.65}
+.authmsg{min-height:20px;font-size:13px;color:var(--danger);margin-top:8px}
+.accrow{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;font-size:12.5px;color:var(--muted)}
+.accrow .em{flex:1;min-width:0;direction:ltr;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.accrow button{color:var(--danger);font-size:12.5px;font-weight:600;padding:4px 8px;border-radius:8px}
 .toast{position:fixed;inset-inline:0;bottom:calc(20px + env(safe-area-inset-bottom));margin:0 auto;width:fit-content;max-width:90%;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-size:13.5px;z-index:60;opacity:0;pointer-events:none;transition:opacity .2s}
 .toast.show{opacity:1}
 /* drawer */
@@ -188,13 +205,38 @@ button{cursor:pointer;background:none;border:0}
 </style>
 </head>
 <body>
-<div class="layout">
+<div class="auth" id="auth" hidden>
+  <div class="authcard">
+    <h1>بوابة الموديلات</h1>
+    <p class="sub">سجّل دخولك عشان تلاقي محادثاتك ومفاتيحك.</p>
+    <div class="auth-tabs">
+      <button id="tab-signin" class="on">دخول</button>
+      <button id="tab-signup">حساب جديد</button>
+    </div>
+    <div class="field">
+      <label for="a-email">الإيميل</label>
+      <input type="email" id="a-email" class="ltr" placeholder="you@example.com" autocomplete="username" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="a-pass">الباسورد</label>
+      <div style="display:flex;gap:8px">
+        <input type="password" id="a-pass" class="ltr" placeholder="••••••••" autocomplete="current-password">
+        <button type="button" class="eye" id="a-eye">إظهار</button>
+      </div>
+    </div>
+    <button class="authbtn" id="a-submit">دخول</button>
+    <div class="authmsg" id="a-msg"></div>
+    <div class="authnote">الحساب ده محفوظ في المتصفح ده لوحده. مفيش سيرفر بيستقبل بياناتك ومفيش رسالة تفعيل، وبتدخل على طول. يعني لو مسحت بيانات المتصفح أو فتحت جهاز تاني، الحساب والمحادثات مش هيكونوا موجودين. والباسورد بيتحفظ مشفّر، مش نص عادي.</div>
+  </div>
+</div>
+<div class="layout" id="layout">
   <aside class="sidebar" id="sidebar">
     <div class="sb-head"><span class="sb-title">محادثاتك</span></div>
     <button class="new-chat" id="btn-new"><span>＋</span> محادثة جديدة</button>
     <div class="conv-list" id="conv-list"></div>
     <div class="sb-foot">
       <button class="sb-btn" id="btn-providers"><span>⚙</span><span>المزوّدون<span class="sub" id="prov-count"></span></span></button>
+      <div class="accrow"><span class="em" id="acc-email"></span><button id="btn-signout">خروج</button></div>
     </div>
   </aside>
   <div class="scrim" id="scrim"></div>
@@ -255,6 +297,7 @@ button{cursor:pointer;background:none;border:0}
           <div class="kh-title">مفتاح <b id="kh-name"></b></div>
           <a id="kh-link" href="#" target="_blank" rel="noopener">افتح صفحة المفاتيح ↗</a>
           <div class="kh-note" id="kh-note"></div>
+          <div id="kh-notes"></div>
         </div>
       </div>
       <div class="field">
@@ -316,43 +359,63 @@ button{cursor:pointer;background:none;border:0}
 const $ = (s, r) => (r || document).querySelector(s);
 const STORE_KEY = "mmrouter.v2";
 const PRESETS = [
-  { name:"OpenRouter", base:"https://openrouter.ai/api/v1", keys:"https://openrouter.ai/settings/keys",
-    hint:"سجّل دخول، وبعدين اعمل مفتاح جديد (Create Key) وانسخه وحطه فوق." },
-  { name:"NVIDIA NIM", base:"https://integrate.api.nvidia.com/v1", keys:"https://build.nvidia.com/settings/api-keys",
-    hint:"سجّل دخول بحساب NVIDIA، اعمل مفتاح من الصفحة دي وانسخه. سيرفر NVIDIA مش بيقبل الاتصال من المتصفح مباشرة، فهتحتاج تحط بروكسي فوق." },
-  { name:"Groq", base:"https://api.groq.com/openai/v1", keys:"https://console.groq.com/keys",
-    hint:"من Console، اعمل API Key جديد وانسخه وحطه فوق." },
-  { name:"OpenAI", base:"https://api.openai.com/v1", keys:"https://platform.openai.com/api-keys",
-    hint:"من صفحة المفاتيح، اعمل مفتاح جديد وانسخه. محتاج رصيد مدفوع في الحساب." },
-  { name:"Mistral", base:"https://api.mistral.ai/v1", keys:"https://console.mistral.ai/api-keys",
-    hint:"من API Keys في الكونسول، اعمل مفتاح جديد وانسخه." },
-  { name:"Together", base:"https://api.together.xyz/v1", keys:"https://api.together.ai/settings/api-keys",
-    hint:"من Settings ← API Keys، اعمل مفتاح جديد وانسخه." },
-  { name:"DeepSeek", base:"https://api.deepseek.com/v1", keys:"https://platform.deepseek.com/api_keys",
+  { name:"OpenRouter", base:"https://openrouter.ai/api/v1", keys:"https://openrouter.ai/settings/keys", badge:"مجاني بحدود",
+    hint:"سجّل دخول، اعمل مفتاح جديد (Create Key)، وانسخه فوق.",
+    notes:["الموديلات المجانية بتقف عند ٥٠ طلب في اليوم، لحد ما تشتري ١٠ كريديت مرة واحدة."] },
+  { name:"Groq", base:"https://api.groq.com/openai/v1", keys:"https://console.groq.com/keys", badge:"مجاني",
+    hint:"من Console، اعمل API Key جديد وانسخه فوق." },
+  { name:"Google Gemini", base:"https://generativelanguage.googleapis.com/v1beta/openai/", keys:"https://aistudio.google.com/apikey", badge:"مجاني",
+    hint:"من Google AI Studio، اضغط Create API key وانسخ المفتاح.",
+    notes:["لو «جلب الموديلات» مارجّعش حاجة، اكتب اسم الموديل بنفسك تحت (مثال: gemini-2.0-flash)."] },
+  { name:"Z.ai", base:"https://api.z.ai/api/paas/v4", keys:"https://z.ai/manage-apikey/apikey-list", badge:"مجاني بحدود",
+    hint:"من صفحة المفاتيح في Z.ai، اعمل مفتاح جديد وانسخه.",
+    notes:["الموديلات المجانية بتسمح بطلب واحد في نفس الوقت، فاستنى الرد قبل الطلب اللي بعده."] },
+  { name:"Cohere", base:"https://api.cohere.ai/compatibility/v1", keys:"https://dashboard.cohere.com/api-keys", badge:"تجربة مجانية",
+    hint:"من لوحة Cohere، اعمل API key جديد وانسخه." },
+  { name:"DeepSeek", base:"https://api.deepseek.com/v1", keys:"https://platform.deepseek.com/api_keys", badge:"مدفوع",
     hint:"من API keys في المنصة، اعمل مفتاح جديد وانسخه." },
-  { name:"Cerebras", base:"https://api.cerebras.ai/v1", keys:"https://cloud.cerebras.ai/",
-    hint:"من لوحة Cerebras، افتح API Keys من القائمة الجانبية واعمل مفتاح." },
-  { name:"Google Gemini", base:"https://generativelanguage.googleapis.com/v1beta/openai", keys:"https://aistudio.google.com/apikey",
-    hint:"من Google AI Studio، اضغط Create API key وانسخ المفتاح." }
+  { name:"Together", base:"https://api.together.xyz/v1", keys:"https://api.together.ai/settings/api-keys", badge:"مدفوع",
+    hint:"من Settings ← API Keys، اعمل مفتاح جديد وانسخه." },
+  { name:"OpenAI", base:"https://api.openai.com/v1", keys:"https://platform.openai.com/api-keys", badge:"مدفوع",
+    hint:"من صفحة المفاتيح، اعمل مفتاح جديد وانسخه. محتاج رصيد في الحساب." },
+  { name:"NVIDIA NIM", base:"https://integrate.api.nvidia.com/v1", keys:"https://build.nvidia.com/settings/api-keys", badge:"يحتاج بروكسي",
+    hint:"سجّل دخول بحساب NVIDIA، اعمل مفتاح من الصفحة دي وانسخه.",
+    notes:["سيرفر NVIDIA مابيبعتش سماح للمتصفح (CORS)، فلازم تحط رابط بروكسي في الخانة اللي تحت عشان يشتغل."] },
+  { name:"SambaNova", base:"https://api.sambanova.ai/v1", keys:"https://cloud.sambanova.ai/apis", badge:"يحتاج بروكسي",
+    hint:"من صفحة API Keys في SambaNova Cloud، اعمل مفتاح وانسخه.",
+    notes:["سيرفر SambaNova مابيبعتش سماح للمتصفح (CORS)، فمحتاج بروكسي كمان."] },
+  { name:"Cloudflare", base:"https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/v1", keys:"", badge:"يحتاج بروكسي",
+    hint:"من لوحة Cloudflare: My Profile ← API Tokens، اعمل توكن بصلاحية Workers AI.",
+    notes:["بدّل ACCOUNT_ID برقم حسابك في Cloudflare.","سيرفر Cloudflare مابيبعتش سماح للمتصفح، فمحتاج بروكسي كمان."] }
 ];
 let db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
 const ui = { streaming:false, aborter:null, images:[], editingId:null, fetched:null };
 
 /* ---------- storage ---------- */
+let currentUser = null;
+function dataKey(){ return currentUser ? STORE_KEY + "::" + currentUser : null; }
+function applyData(d){
+  db.providers = Array.isArray(d.providers) ? d.providers : [];
+  db.conversations = Array.isArray(d.conversations) ? d.conversations : [];
+  db.activeConvId = d.activeConvId || null;
+  db.activeProviderId = d.activeProviderId || (db.providers[0] ? db.providers[0].id : null);
+}
 function load(){
+  db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
+  if (!currentUser) return;
   try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (raw) {
-      const d = JSON.parse(raw);
-      db.providers = Array.isArray(d.providers) ? d.providers : [];
-      db.conversations = Array.isArray(d.conversations) ? d.conversations : [];
-      db.activeConvId = d.activeConvId || null;
-      db.activeProviderId = d.activeProviderId || (db.providers[0] ? db.providers[0].id : null);
+    let raw = localStorage.getItem(dataKey());
+    if (!raw) {
+      // first sign-in on this browser: adopt whatever was saved before accounts existed
+      const legacy = localStorage.getItem(STORE_KEY);
+      if (legacy) { localStorage.setItem(dataKey(), legacy); raw = legacy; }
     }
+    if (raw) applyData(JSON.parse(raw));
   } catch (e) {}
 }
 function save(){
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(db)); }
+  if (!currentUser) return;
+  try { localStorage.setItem(dataKey(), JSON.stringify(db)); }
   catch (e) { toast("مش قادر أحفظ في المتصفح: " + e.message); }
 }
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -611,7 +674,9 @@ function renderProviders(){
 function renderPresets(){
   const box = $("#presets"); box.innerHTML = "";
   PRESETS.forEach(pr => {
-    const b = document.createElement("button"); b.type = "button"; b.className = "preset"; b.textContent = pr.name;
+    const b = document.createElement("button"); b.type = "button"; b.className = "preset";
+    b.textContent = pr.name;
+    if (pr.badge) { const bd = document.createElement("span"); bd.className = "pbadge" + (pr.badge === "يحتاج بروكسي" ? " warn" : (pr.badge === "مدفوع" ? " paid" : "")); bd.textContent = pr.badge; b.appendChild(bd); }
     b.onclick = () => {
       $("#f-base").value = pr.base;
       if (!$("#f-name").value.trim()) $("#f-name").value = pr.name;
@@ -637,11 +702,21 @@ function openForm(id){
 function showKeyHelp(base){
   const box = $("#key-help");
   const pr = PRESETS.find(x => x.base === base);
-  if (!pr || !pr.keys) { box.hidden = true; return; }
+  if (!pr) { box.hidden = true; return; }
   box.hidden = false;
   $("#kh-name").textContent = pr.name;
-  $("#kh-link").href = pr.keys;
+  const link = $("#kh-link");
+  if (pr.keys) { link.hidden = false; link.href = pr.keys; }
+  else { link.hidden = true; link.removeAttribute("href"); }
   $("#kh-note").textContent = pr.hint || "";
+  const nl = $("#kh-notes");
+  nl.innerHTML = "";
+  (pr.notes || []).forEach(t => {
+    const d = document.createElement("div");
+    d.className = "kh-note2";
+    d.textContent = t;
+    nl.appendChild(d);
+  });
 }
 function formValues(){
   return { name:$("#f-name").value.trim(), base:$("#f-base").value.trim(), key:$("#f-key").value.trim(), proxy:$("#f-proxy").value.trim() };
@@ -1013,11 +1088,121 @@ function initTheme(){
   }
 }
 
+/* ---------- accounts (this browser only) ---------- */
+const AUTH_KEY = "mmrouter.auth.v1";
+let authMode = "in";
+function readAuth(){
+  try { const a = JSON.parse(localStorage.getItem(AUTH_KEY)); if (a && a.users) return a; } catch (e) {}
+  return { users: {}, current: null };
+}
+function writeAuth(a){
+  try { localStorage.setItem(AUTH_KEY, JSON.stringify(a)); }
+  catch (e) { authMsg("مش قادر أحفظ في المتصفح: " + e.message); }
+}
+function authMsg(t){ const el = $("#a-msg"); if (el) el.textContent = t || ""; }
+function b64(buf){ let s = ""; const b = new Uint8Array(buf); for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s); }
+function unb64(str){ const bin = atob(str); const b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b; }
+function randomSalt(){ const b = new Uint8Array(16); crypto.getRandomValues(b); return b64(b.buffer); }
+async function hashPassword(password, saltB64, iterations){
+  const enc = new TextEncoder();
+  const km = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name:"PBKDF2", salt: unb64(saltB64), iterations: iterations, hash:"SHA-256" }, km, 256);
+  return b64(bits);
+}
+function showAuth(mode){
+  authMode = mode || "in";
+  $("#auth").hidden = false;
+  $("#layout").style.display = "none";
+  $("#tab-signin").classList.toggle("on", authMode === "in");
+  $("#tab-signup").classList.toggle("on", authMode === "up");
+  $("#a-submit").textContent = authMode === "in" ? "دخول" : "إنشاء الحساب";
+  $("#a-pass").setAttribute("autocomplete", authMode === "in" ? "current-password" : "new-password");
+  authMsg("");
+}
+function enterApp(){
+  $("#auth").hidden = true;
+  $("#layout").style.display = "flex";
+  $("#acc-email").textContent = currentUser;
+  load();
+  renderAll();
+}
+function signOut(){
+  save();
+  currentUser = null;
+  const a = readAuth(); a.current = null; writeAuth(a);
+  db = { providers: [], conversations: [], activeConvId: null, activeProviderId: null };
+  renderAll();
+  showAuth("in");
+  $("#a-pass").value = "";
+  authMsg("");
+}
+async function submitAuth(){
+  const email = ($("#a-email").value || "").trim().toLowerCase();
+  const pass = $("#a-pass").value || "";
+  const btn = $("#a-submit");
+  authMsg("");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { authMsg("اكتب إيميل صح."); return; }
+  if (pass.length < 6) { authMsg("الباسورد لازم ٦ حروف أو أرقام على الأقل."); return; }
+  if (!window.crypto || !crypto.subtle) { authMsg("المتصفح ده مش بيدعم التشفير، جرّب متصفح تاني."); return; }
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = "لحظة…";
+  try {
+    const a = readAuth();
+    const user = a.users[email];
+    if (authMode === "up") {
+      if (user) { authMsg("الإيميل ده متسجل قبل كده. سجّل دخول."); return; }
+      const salt = randomSalt();
+      const iterations = 150000;
+      const hash = await hashPassword(pass, salt, iterations);
+      a.users[email] = { email: email, salt: salt, iterations: iterations, hash: hash, createdAt: Date.now() };
+      a.current = email;
+      writeAuth(a);
+      currentUser = email;
+      enterApp();
+      toast("تم إنشاء الحساب");
+    } else {
+      if (!user) { authMsg("مفيش حساب بالإيميل ده على المتصفح ده. اعمل حساب جديد."); return; }
+      const hash = await hashPassword(pass, user.salt, user.iterations || 150000);
+      if (hash !== user.hash) { authMsg("الباسورد غلط."); return; }
+      a.current = email;
+      writeAuth(a);
+      currentUser = email;
+      enterApp();
+    }
+    $("#a-pass").value = "";
+  } catch (e) {
+    authMsg("حصلت مشكلة: " + (e && e.message ? e.message : e));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+function initAuth(){
+  $("#tab-signin").onclick = () => showAuth("in");
+  $("#tab-signup").onclick = () => showAuth("up");
+  $("#a-submit").onclick = submitAuth;
+  $("#a-pass").addEventListener("keydown", e => { if (e.key === "Enter") submitAuth(); });
+  $("#a-email").addEventListener("keydown", e => { if (e.key === "Enter") $("#a-pass").focus(); });
+  $("#a-eye").onclick = () => {
+    const f = $("#a-pass");
+    f.type = f.type === "password" ? "text" : "password";
+    $("#a-eye").textContent = f.type === "password" ? "إظهار" : "إخفاء";
+  };
+  $("#btn-signout").onclick = () => { if (confirm("تخرج من الحساب؟ المحادثات هتفضل محفوظة وترجع تلاقيها لما تدخل تاني.")) signOut(); };
+  const a = readAuth();
+  if (a.current && a.users[a.current]) {
+    currentUser = a.current;
+    enterApp();
+  } else {
+    showAuth("in");
+  }
+}
+
 /* ---------- boot ---------- */
-load();
 initTheme();
 renderPresets();
-renderAll();
+initAuth();
 })();
 </script>
 </body>

@@ -1698,7 +1698,7 @@ function arabicVoice(){
   return egy[0] || ar[0];
 }
 function refreshSpeakBtns(){
-  document.querySelectorAll(".speakbtn").forEach(b => {
+  document.querySelectorAll(".speakbtn-voice").forEach(b => {
     const on = ui.speakingId && b.dataset.speak === ui.speakingId;
     b.classList.toggle("on", !!on);
     b.innerHTML = on ? ICON_STOP : ICON_SPEAK;
@@ -2545,4 +2545,4 @@ initAuth();
 })();
 </script>
 </body>
-          </html>
+    </html>

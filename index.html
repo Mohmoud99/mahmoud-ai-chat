@@ -445,7 +445,7 @@ function egyNorm(s){
     .replace(/[^\u0621-\u064Aa-zA-Z0-9\s]/g, " ")
     .replace(/\s+/g, " ").trim().toLowerCase()
     .split(" ").map(w => {
-      if (w.length > 4 && (w.charAt(0) === "\u0648" || w.charAt(0) === "\u0641")) w = w.slice(1);
+      if (w.length > 5 && (w.charAt(0) === "\u0648" || w.charAt(0) === "\u0641") && w.substr(1, 2) === "\u0627\u0644") w = w.slice(1);
       if (w.length > 4 && w.indexOf("\u0627\u0644") === 0) w = w.slice(2);
       return w;
     }).join(" ");
@@ -462,7 +462,7 @@ async function loadEgyDict(){
         p: String(it.p), when: String(it.when || ""), ex: String(it.ex || ""),
         heat: (it.heat === 0 || it.heat === 1 || it.heat === 2) ? it.heat : ((g.heat === 0 || g.heat === 1 || g.heat === 2) ? g.heat : 0),
         tags: ((Array.isArray(it.tags) ? it.tags : []).concat(Array.isArray(g.tags) ? g.tags : []))
-                .join(" ").split(" ").map(egyNorm).filter(Boolean),
+                .join(" ").replace(/-/g, " ").split(" ").map(egyNorm).filter(Boolean),
         norm: egyNorm(it.p + " " + (it.when || ""))
       }))
     })).filter(g => g.items.length);
@@ -479,7 +479,7 @@ function egyScore(tokens, it){
     let hit = 0;
     for (let j = 0; j < it.tags.length; j++){
       const g = it.tags[j];
-      if (g === t || g.indexOf(t) === 0 || t.indexOf(g) === 0) { hit = 3; break; }
+      if (g === t || (t.length > g.length && t.indexOf(g) === 0)) { hit = 3; break; }
     }
     if (!hit && (" " + it.norm + " ").indexOf(" " + t) >= 0) hit = 1;
     s += hit;

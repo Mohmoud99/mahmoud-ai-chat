@@ -826,7 +826,7 @@ function messageEl(m){
       m.switches.forEach(sw => {
         const d = document.createElement("div");
         d.className = "mswitch";
-        d.appendChild(document.createTextNode("الحصة خلصت في "));
+        d.appendChild(document.createTextNode(sw.why === "refused" ? "الموديل ده بيرفض الطلبات (نوعه مش محادثة): " : "الحصة خلصت في "));
         const a = document.createElement("bdi"); a.textContent = sw.from; d.appendChild(a);
         d.appendChild(document.createTextNode(" — كمّلت على "));
         const b2 = document.createElement("bdi"); b2.textContent = sw.to; d.appendChild(b2);
@@ -989,11 +989,13 @@ function formValues(){
 function formStatus(text, ok){
   const el = $("#form-status"); el.textContent = text || ""; el.className = "status " + (ok ? "ok" : "bad");
 }
-const NON_CHAT_RE = /(embed|embedding|rerank|re-rank|classif|moderation|guard|safeguard|safety-filter|whisper|transcri|\btts\b|text-to-speech|dall-?e|stable-?diffusion|sdxl|\bflux\b|midjourney|upscal|\bocr\b)/i;
+const NON_CHAT_RE = /(embed|embedding|rerank|re-rank|classif|moderation|guard|safeguard|safety|shield|toxic|jailbreak|prompt-guard|content-filter|topic-control|sentiment|spam|whisper|transcri|\btts\b|text-to-speech|dall-?e|stable-?diffusion|sdxl|\bflux\b|midjourney|upscal|\bocr\b)/i;
+const ROUTER_RE = /^(openrouter\/(auto|free|fusion|bodybuilder|pareto)|typesafe\/jev-router)/i;
 function isChatModel(m){
   if (!m || !m.id) return false;
   if (m.chat === false) return false;
   if (NON_CHAT_RE.test(m.id)) return false;
+  if (ROUTER_RE.test(m.id)) return false;
   if (Array.isArray(m.out) && m.out.length) {
     if (m.out.indexOf("text") < 0) return false;
     if (m.out.indexOf("image") >= 0 || m.out.indexOf("video") >= 0 || m.out.indexOf("audio") >= 0) return false;
@@ -1420,10 +1422,25 @@ function candFree(c){ return !!(c.free || /:free$/i.test(c.id)); }
 function failoverPool(needImage){
   return allCandidates().filter(c => {
     if (needImage && c.mods.indexOf("image") < 0) return false;
+    if (notChat[candKey(c.providerId, c.id)]) return false;
     return candFree(c) || !!ui.allowPaid;
   }).sort((a, b) => (candFree(b) ? 1 : 0) - (candFree(a) ? 1 : 0));
 }
 const exhausted = {};
+const notChat = {};
+function isModelRefusal(err){
+  if (!err) return false;
+  if (err.status !== 400 && err.status !== 422) return false;
+  const raw = String(err.body || err.message || "");
+  return /classif|template request|single user message|not support.*stream|stream.*not support|unsupported/i.test(raw);
+}
+function markNotChat(pid, modelId){
+  notChat[candKey(pid, modelId)] = true;
+  const prov = providerById(pid);
+  if (!prov) return;
+  (prov.models || []).forEach(m => { if (m.id === modelId) m.chat = false; });
+  save();
+}
 function candKey(pid, id){ return pid + "|" + id; }
 function nextCandidate(pid, tried, needImage){
   const pool = failoverPool(needImage).filter(c => tried.indexOf(candKey(c.providerId, c.id)) < 0);
@@ -1561,6 +1578,7 @@ document.addEventListener("click", e => {
 });
 async function send(){
   if (ui.streaming) return;
+  sanitizeModels();
   const text = $("#text").value.trim();
   const images = ui.images.slice();
   if (!text && !images.length) return;
@@ -1640,6 +1658,16 @@ async function send(){
         retriedNoStream = true;
         noStream = true;
         toast("المزوّد رفض الستريمنج للموديل ده، هجرب من غير ستريمنج.");
+        continue;
+      }
+      if (isModelRefusal(err)) {
+        markNotChat(p.id, model);
+        const altRef = bot.switches.length < MAX_SWITCHES ? nextCandidate(p.id, tried, needImage) : null;
+        if (!altRef) { finalErr = "الموديل «" + model + "» مش موديل محادثة والمزوّد رفضه، ومفيش موديل محادثة تاني متاح يكمّل."; break; }
+        bot.switches.push({ from: model, fromProvider: p.name, to: altRef.model, toProvider: altRef.p.name, why: "refused" });
+        p = altRef.p; model = altRef.model;
+        save(); renderAll();
+        await new Promise(r => setTimeout(r, 300));
         continue;
       }
       const msg = (err && err.message) || String(err);
@@ -2049,10 +2077,29 @@ function showAuth(mode){
   if (!authMsg._keep) authMsg("");
   authMsg._keep = false;
 }
+function sanitizeModels(){
+  let changed = false;
+  (db.providers || []).forEach(p => (p.models || []).forEach(m => {
+    if (m.chat !== false && !isChatModel(m)) { m.chat = false; changed = true; }
+  }));
+  (db.conversations || []).forEach(c => {
+    if (!c.model || c.model === AUTO) return;
+    const prov = providerById(c.providerId);
+    const m = prov && (prov.models || []).filter(x => x.id === c.model)[0];
+    if (m && !isChatModel(m)) { c.model = AUTO; changed = true; }
+  });
+  (db.providers || []).forEach(p => {
+    if (!p.model || p.model === AUTO) return;
+    const m = (p.models || []).filter(x => x.id === p.model)[0];
+    if (m && !isChatModel(m)) { p.model = AUTO; changed = true; }
+  });
+  if (changed) save();
+}
 function enterApp(){
   $("#auth").hidden = true;
   $("#layout").style.display = "flex";
   $("#acc-email").textContent = currentUser || "";
+  sanitizeModels();
   renderAll();
   renderSync();
 }
@@ -2266,4 +2313,4 @@ initAuth();
 })();
 </script>
 </body>
-  </html>
+                                              </html>
